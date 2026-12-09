@@ -66,7 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--filter",
         default="",
         metavar="MOTIF",
-        help="filtre initial sur le nom ou l'image",
+        help="filtre initial : début du nom ou de l'un de ses mots",
     )
     parser.add_argument(
         "--remote-socket",

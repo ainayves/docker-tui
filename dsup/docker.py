@@ -160,12 +160,33 @@ class DockerGateway(Protocol):
     def close(self) -> None: ...
 
 
+# Ce qui sépare les mots d'un nom de conteneur : Docker n'admet que
+# [a-zA-Z0-9][a-zA-Z0-9_.-] (compose produit « projet-service-1 »).
+NAME_WORD_SEPARATORS = "-_."
+
+
+def name_matches(name: str, needle: str) -> bool:
+    """Le nom commence par `needle`, ou l'un de ses mots (casse ignorée).
+
+    « re » trouve recette-api comme mariadb-recette, mais pas preprod-crm :
+    ce qu'on tape est le début de ce qu'on cherche, pas un fragment quelconque.
+    Un `needle` qui déborde sur les mots suivants marche aussi (« riester-rec »).
+    """
+    name = name.lower()
+    needle = needle.lower()
+    return any(
+        name.startswith(needle, i)
+        for i in range(len(name))
+        if i == 0 or name[i - 1] in NAME_WORD_SEPARATORS or name[i] in NAME_WORD_SEPARATORS
+    )
+
+
 def filter_containers(items: Iterable[ContainerInfo], needle: str) -> list[ContainerInfo]:
-    """Filtre incrémental : sous-chaîne insensible à la casse, nom ou image."""
-    needle = needle.strip().lower()
+    """Filtre incrémental sur le nom : voir `name_matches`."""
+    needle = needle.strip()
     if not needle:
         return list(items)
-    return [c for c in items if needle in c.name.lower() or needle in c.image.lower()]
+    return [c for c in items if name_matches(c.name, needle)]
 
 
 def sort_containers(items: Iterable[ContainerInfo]) -> list[ContainerInfo]:

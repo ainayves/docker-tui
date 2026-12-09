@@ -66,15 +66,18 @@ class BottomBar(Widget):
         prefix: Sequence[Piece] = (),
     ) -> None:
         left: list[Piece] = list(prefix)
-        for key, label in keys:
+        for index, (key, label) in enumerate(keys):
+            # Pas d'espaces après la dernière touche : sur 80 colonnes, ce
+            # sont eux qui rognaient les compteurs de droite.
+            spacing = "" if index == len(keys) - 1 else "  "
             left.append((key, theme.S_BOLD))
-            left.append((f" {label}  ", theme.S_FAINT))
+            left.append((f" {label}{spacing}", theme.S_FAINT))
         self.set_content(left, right)
 
     def show_confirm(self, action: str, name: str) -> None:
         left: list[Piece] = [
             (f"{action} {name} ?", theme.S_BOLD),
-            ("  y confirmer · toute autre touche annule", theme.TEXT),
+            ("  ↵ confirmer · toute autre touche annule", theme.TEXT),
         ]
         self.set_content(left, (), overlay=theme.CONFIRM_BAR)
 

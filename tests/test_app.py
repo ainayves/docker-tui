@@ -72,25 +72,16 @@ async def test_liste_affichee_et_navigation() -> None:
         table = app.screen.query_one(ContainerTable)
         selected = table.selected
         assert selected is not None and selected.name == "api"
-        await pilot.press("j")
-        selected = table.selected
-        assert selected is not None and selected.name == "cron"
-        await pilot.press("G")
-        selected = table.selected
-        assert selected is not None and selected.name == "batch"
-
-
-async def test_fleches_naviguent_comme_jk() -> None:
-    gateway = FakeGateway(containers=fleet())
-    app = build_app(gateway)
-    async with app.run_test(size=(80, 24)) as pilot:
-        await wait_for(lambda: len(app.containers) == 3)
-        await pilot.pause()
-        table = app.screen.query_one(ContainerTable)
         await pilot.press("down")
         selected = table.selected
         assert selected is not None and selected.name == "cron"
+        await pilot.press("end")
+        selected = table.selected
+        assert selected is not None and selected.name == "batch"
         await pilot.press("up")
+        selected = table.selected
+        assert selected is not None and selected.name == "cron"
+        await pilot.press("home")
         selected = table.selected
         assert selected is not None and selected.name == "api"
 
@@ -101,22 +92,41 @@ async def test_stop_demande_confirmation() -> None:
     async with app.run_test(size=(80, 24)) as pilot:
         await wait_for(lambda: len(app.containers) == 3)
         await pilot.pause()
-        await pilot.press("s")
+        await pilot.press("ctrl+s")
         await pilot.press("n")  # toute autre touche annule
         await pilot.pause()
         assert gateway.actions == []
-        await pilot.press("s")
-        await pilot.press("y")
+        await pilot.press("ctrl+s")
+        await pilot.press("enter")
         await wait_for(lambda: ("stop", "1" * 64) in gateway.actions)
 
 
-async def test_restart_sans_confirmation() -> None:
+async def test_y_ne_confirme_plus_et_n_entre_pas_dans_le_filtre() -> None:
+    # ^S accidentel, puis on continue de taper un nom en « y » : annulé.
     gateway = FakeGateway(containers=fleet())
     app = build_app(gateway)
     async with app.run_test(size=(80, 24)) as pilot:
         await wait_for(lambda: len(app.containers) == 3)
         await pilot.pause()
-        await pilot.press("r")
+        await pilot.press("ctrl+s", "y")
+        await pilot.pause()
+        assert app.filter_text == ""  # la touche qui annule ne fait rien d'autre
+        await pilot.press("v", "e", "s")
+        await pilot.pause()
+        assert gateway.actions == [] and app.filter_text == "ves"
+
+
+async def test_restart_demande_confirmation() -> None:
+    gateway = FakeGateway(containers=fleet())
+    app = build_app(gateway)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for(lambda: len(app.containers) == 3)
+        await pilot.pause()
+        await pilot.press("ctrl+r")
+        await pilot.pause()
+        assert gateway.actions == []
+        assert "restart api ?" in app.screen.query_one(BottomBar).render_line(0).text
+        await pilot.press("enter")
         await wait_for(lambda: ("restart", "1" * 64) in gateway.actions)
 
 
@@ -126,13 +136,71 @@ async def test_filtre_incremental() -> None:
     async with app.run_test(size=(80, 24)) as pilot:
         await wait_for(lambda: len(app.containers) == 3)
         await pilot.pause()
-        await pilot.press("/")
+        await pilot.press("/")  # l'ancienne touche : absorbée, sans effet
         await pilot.press("b", "a", "t")
         await pilot.pause()
         assert [c.name for c in app.visible_rows()] == ["batch"]
         await pilot.press("escape")
         await pilot.pause()
         assert len(app.visible_rows()) == 3
+        assert app.is_running  # Échap efface d'abord le filtre
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not app.is_running  # puis quitte
+
+
+async def test_taper_une_lettre_filtre_aussitot() -> None:
+    containers = [
+        make_container(id="1" * 64, name="api-preprod", image="acme/api:1"),
+        make_container(id="2" * 64, name="loki-recette", image="grafana/loki"),
+        make_container(id="3" * 64, name="recette-web", image="acme/web:1"),
+        make_container(id="4" * 64, name="redis", image="redis:7"),
+    ]
+    gateway = FakeGateway(containers=containers)
+    app = build_app(gateway)
+    async with app.run_test(size=(100, 24)) as pilot:
+        await wait_for(lambda: len(app.containers) == 4)
+        await pilot.pause()
+        table = app.screen.query_one(ContainerTable)
+        await pilot.press("down", "down")  # recette-web
+        await pilot.press("r", "e")
+        await pilot.pause()
+        # Début du nom ou d'un mot : pas api-preprod (« p-re-prod »).
+        assert [c.name for c in app.visible_rows()] == ["loki-recette", "recette-web", "redis"]
+        selected = table.selected
+        assert selected is not None and selected.name == "loki-recette"  # retour en tête
+        bar = app.screen.query_one(BottomBar)
+        assert "/re" in bar.render_line(0).text
+        assert "3 sur 4" in bar.render_line(0).text
+        await pilot.press("c")
+        await pilot.pause()
+        assert [c.name for c in app.visible_rows()] == ["loki-recette", "recette-web"]
+        await pilot.press("backspace", "backspace")
+        await pilot.pause()
+        assert app.filter_text == "r"
+        assert len(app.visible_rows()) == 3
+        # Les lettres d'anciennes actions ne déclenchent plus rien.
+        await pilot.press("escape", "s", "x", "d", "q", "R")
+        await pilot.pause()
+        assert gateway.actions == [] and app.is_running
+        assert app.filter_text == "sxdqR"
+        await pilot.press("escape", "w", "enter")  # « web » : un mot de recette-web
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, LogsScreen)  # ↵ ouvre la première trouvée
+        assert screen._info.name == "recette-web"
+
+
+async def test_actions_sur_ctrl() -> None:
+    gateway = FakeGateway(containers=fleet())
+    app = build_app(gateway)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for(lambda: len(app.containers) == 3)
+        await pilot.pause()
+        for key in ("ctrl+k", "ctrl+d", "ctrl+u"):
+            await pilot.press(key, "enter")
+        await wait_for(lambda: len(gateway.actions) == 3)
+        assert {action for action, _ in gateway.actions} == {"kill", "rm", "start"}
 
 
 async def test_daemon_absent_puis_retour() -> None:
@@ -146,10 +214,10 @@ async def test_daemon_absent_puis_retour() -> None:
         await wait_for(lambda: app.conn_state == "down")
         assert app.conn_error is not None
         assert "connexion refusée" in str(app.conn_error)
-        # Le daemon revient : R relance immédiatement le cycle.
+        # Le daemon revient : ^L relance immédiatement le cycle.
         gateway.error = None
         gateway.containers = fleet()
-        await pilot.press("R")
+        await pilot.press("ctrl+l")
         await wait_for(lambda: app.conn_state == "ok" and len(app.containers) == 3)
 
 
@@ -238,7 +306,7 @@ async def test_repeint_partiel_couvre_toutes_les_lignes_changees(
         def screen() -> list[tuple[Any, ...]]:
             return [tuple(table.render_line(y)) for y in range(table.size.height)]
 
-        keys = ["down"] * 5 + ["up"] * 2 + ["down"] * 15 + ["G", "g"] + ["down", "up"]
+        keys = ["down"] * 5 + ["up"] * 2 + ["down"] * 15 + ["end", "home"] + ["down", "up"]
         for key in keys:
             before = screen()
             calls.clear()
@@ -253,7 +321,7 @@ async def test_repeint_partiel_couvre_toutes_les_lignes_changees(
             assert changed <= repainted, (key, changed, repainted)
 
         # Curseur au milieu, sans défilement : deux lignes et pas une de plus.
-        await pilot.press("g", "down", "down")
+        await pilot.press("home", "down", "down")
         await pilot.pause()
         calls.clear()
         await pilot.press("down")
@@ -430,7 +498,7 @@ async def test_ecran_detail_reutilise_et_remis_a_zero() -> None:
         await pilot.press("q")
         await pilot.pause()
 
-        await pilot.press("j", "enter")  # cron
+        await pilot.press("down", "enter")  # cron
         screen = app.screen
         assert screen is first  # même instance, pas de nouvelle composition
         await wait_for(lambda: len(screen._buffer) == 1 and not screen._loading)
@@ -448,7 +516,7 @@ async def test_selection_stable_quand_un_conteneur_disparait() -> None:
     async with app.run_test(size=(80, 24)) as pilot:
         await wait_for(lambda: len(app.containers) == 3)
         await pilot.pause()
-        await pilot.press("j")  # sélectionne cron (index 1)
+        await pilot.press("down")  # sélectionne cron (index 1)
         gateway.containers = [c for c in gateway.containers if c.name != "cron"]
         app.request_refresh()
         await wait_for(lambda: len(app.containers) == 2)
@@ -564,3 +632,39 @@ async def test_logs_glisser_a_la_souris_copie_au_relachement(
         await wait_for(lambda: bool(copies))
         assert copies == ["GET /health"]
         assert isinstance(app.screen, LogsScreen)
+
+
+async def test_nom_long_jamais_colle_a_l_image() -> None:
+    long_name = "rousseau-preprod-mailpit"
+    containers = [
+        make_container(id="1" * 64, name=long_name, image="axllent/mailpit"),
+        make_container(id="2" * 64, name="api", image="ghcr.io/acme/api:1.4"),
+    ]
+    for width, entier in ((80, False), (120, True)):
+        app = build_app(FakeGateway(containers=containers))
+        async with app.run_test(size=(width, 12)) as pilot:
+            await wait_for(lambda: len(app.containers) == 2)
+            await pilot.pause()
+            table = app.screen.query_one(ContainerTable)
+            ligne = table.render_line(2).text  # en-tête, api, puis le nom long
+            # Assez de place : le nom entier ; sinon tronqué. Toujours séparé.
+            assert (long_name in ligne) is entier, ligne
+            assert "  axllent/mailpit" in ligne, ligne
+
+
+async def test_colonnes_stables_pendant_le_filtre() -> None:
+    containers = [
+        make_container(id="1" * 64, name="marketing-riester-data", image="acme/m:1"),
+        make_container(id="2" * 64, name="api", image="acme/api:1"),
+    ]
+    app = build_app(FakeGateway(containers=containers))
+    async with app.run_test(size=(120, 12)) as pilot:
+        await wait_for(lambda: len(app.containers) == 2)
+        await pilot.pause()
+        table = app.screen.query_one(ContainerTable)
+        en_tete = table.render_line(0).text
+        await pilot.press("/", "a", "p", "i")
+        await pilot.pause()
+        assert [c.name for c in app.visible_rows()] == ["api"]
+        # Le long nom est masqué, mais l'IMAGE reste à sa place.
+        assert table.render_line(0).text == en_tete

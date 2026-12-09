@@ -25,11 +25,11 @@ dsup · local                                            maj. 2 s · 7 conteneur
   ✖ err 137   batch          acme/batch:0.9               —     — —           —
 ~
 ~
-↑↓ nav  ↵ détail  / filtre  s stop  r rest.  x kill  d rm  ? aide    ● 5 ◌ 1 ✖ 1
+↑↓ nav  ↵ détail  a-z filtre  ^S stop  ^R rest.  ^K kill  ^D rm  ? aide  ● 5 ◌ 1 ✖ 1
 ```
 
 > The interface itself is currently in French, as shown above. Only the
-> documentation is in English. Everything is single-key driven, so the labels
+> documentation is in English. Everything is keyboard-driven, so the labels
 > rarely get in the way — but you should know before installing.
 
 ## Key features
@@ -97,7 +97,7 @@ glance — `✖ err 137` is an out-of-memory kill, not a crash:
   ✖ err 137   batch   acme/batch:0.9   —   —
 ```
 
-Press `↵` to read its logs, `/` to search the buffer, `r` to restart it. Three
+Type `ba` to find it, `↵` to read its logs, `ctrl+r` to restart it. A few
 keystrokes, one screen, no switching between `docker ps`, `docker logs` and a
 second terminal — and the same keys whether the host is local or a VPS on the
 other side of the planet.
@@ -123,7 +123,7 @@ on a local Unix socket, which does not exist there.
 dsup                     # running containers, refreshed every 2s
 dsup --all               # include stopped containers
 dsup --refresh 5         # refresh interval
-dsup --filter api        # initial filter on name or image
+dsup --filter api        # initial filter (start of the name or of a word in it)
 ```
 
 ### Remote, over SSH
@@ -235,25 +235,33 @@ Chrome tab ── unkernel (Linux in WebAssembly, Alpine) ── python3 -m dsup
 
 | Key | Main screen | | Key | Detail screen |
 |---|---|---|---|---|
-| `↓` / `↑` | next / previous row (or `j`/`k`) | | `↓` / `↑` | scroll (or `j`/`k`) |
+| `↓` / `↑` | next / previous row | | `↓` / `↑` | scroll (or `j`/`k`) |
 | `PgDn` / `PgUp` | one screen down / up | | `PgDn` / `PgUp` | one screen down / up |
-| `g` / `G` | top / bottom of list (or `Home`/`End`) | | `g` / `G` | top / bottom, G resumes follow (or `Home`/`End`) |
-| `/` | filter by name or image · `Esc` clears | | `/` | search the buffer |
+| `Home` / `End` | top / bottom of list | | `g` / `G` | top / bottom, G resumes follow (or `Home`/`End`) |
+| `a`–`z`, `0`–`9`, `-` `_` `.` | filter as you type · `⌫` erases · `Esc` clears | | `/` | search the buffer |
 | `↵` | details and logs of the selected container | | `n` / `N` | next / previous match |
-| `S` | start *(no confirmation)* | | `f` | toggle live follow |
-| `r` | restart *(no confirmation)* | | `w` | toggle line wrapping |
-| `s` | stop — `y` confirms | | `v` | select lines to copy |
-| `x` | kill — `y` confirms | | `↵` / `q` | back |
-| `d` | rm — `y` confirms | | | |
-| `R` | refresh / retry now | | | |
+| `ctrl+u` | start — `↵` confirms | | `f` | toggle live follow |
+| `ctrl+r` | restart — `↵` confirms | | `w` | toggle line wrapping |
+| `ctrl+s` | stop — `↵` confirms | | `v` | select lines to copy |
+| `ctrl+k` | kill — `↵` confirms | | `↵` / `q` | back |
+| `ctrl+d` | rm — `↵` confirms | | | |
+| `ctrl+l` | refresh / retry now | | | |
 | `?` | show secondary keys | | | |
-| `q` | quit | | | |
+| `Esc` | quit (once the filter is empty) · `ctrl+c` anytime | | | |
+
+In the list, every letter goes to the filter: typing `re` keeps the
+containers whose name starts with `re`, or has a word that does —
+`recette-api` and `mariadb-recette` alike, words being split on `-`, `_` and
+`.`. The cursor jumps to the first match, so `↵` opens it right away. That is
+why actions live on `ctrl`: typing a name can never restart or remove a
+container.
 
 The detail screen opens on the newest lines, the last 500 already loaded;
 `PgUp` (`fn`+`↑` on a Mac) walks back through them a screen at a time.
 
-Destructive actions (`s`, `x`, `d`) show an inverted red banner: `y` confirms,
-any other key cancels. Scrolling up in the logs stops the follow; `G` or `f`
+Every action shows an inverted red banner first: `↵` confirms, any other key
+cancels — and does nothing else, so a `ctrl` key hit by accident, followed by
+more typing, never goes through. Scrolling up in the logs stops the follow; `G` or `f`
 resume it.
 
 ### Copying logs
@@ -282,7 +290,7 @@ and hold Option.
 - The list appears immediately; CPU and memory fill in as readings arrive (the
   first CPU sample shows `—`, since the value is a delta between two points).
 - Unreachable daemon or lost connection: the screen degrades and retries every
-  5s on its own (`R` forces an attempt).
+  5s on its own (`ctrl+l` forces an attempt).
 - The log buffer is capped at 2,000 lines, so a very chatty container cannot
   exhaust memory.
 - Copies go to the system clipboard through `pbcopy`, `wl-copy`, `xclip` or

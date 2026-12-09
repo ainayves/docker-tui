@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Literal, cast
 
+from rich.cells import cell_len
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -25,6 +26,7 @@ from textual.timer import Timer
 
 from dsup import clipboard, theme
 from dsup.docker import (
+    NAME_WORD_SEPARATORS,
     ContainerGone,
     ContainerInfo,
     DockerError,
@@ -57,29 +59,38 @@ ENRICH_COALESCE_S = 0.1
 
 ConnState = Literal["connecting", "ok", "down"]
 
-_ACTIONS_CONFIRM = {"s": "stop", "x": "kill", "d": "rm"}
-_ACTIONS_DIRECT = {"r": "restart", "S": "start"}
+# Écran principal : les lettres tapées filtrent la liste aussitôt, si bien
+# que les actions sont toutes sur Ctrl — taper un nom ne doit jamais pouvoir
+# redémarrer ou supprimer un conteneur. Textual coupe IXON : ^S arrive bien.
+# Toutes demandent confirmation, par ↵ et non par une lettre : après un Ctrl
+# accidentel, continuer à taper un nom (« yves… ») annule au lieu de valider.
+_ACTIONS = {
+    "ctrl+s": "stop",
+    "ctrl+r": "restart",
+    "ctrl+k": "kill",
+    "ctrl+d": "rm",
+    "ctrl+u": "start",
+}
+_REFRESH_KEY = "ctrl+l"
 _NAV_KEYS = ("down", "up", "pagedown", "pageup", "home", "end")
 
 _MAIN_KEYS: list[tuple[str, str]] = [
     ("↑↓", "nav"),
     ("↵", "détail"),
-    ("/", "filtre"),
-    ("s", "stop"),
-    ("r", "rest."),
-    ("x", "kill"),
-    ("d", "rm"),
+    ("a-z", "filtre"),
+    ("^S", "stop"),
+    ("^R", "rest."),
+    ("^K", "kill"),
+    ("^D", "rm"),
     ("?", "aide"),
-    ("q", "quitter"),
 ]
 _HELP_KEYS: list[tuple[str, str]] = [
-    ("S", "start"),
-    ("g/G", "début/fin"),
-    ("R", "rafraîchir"),
-    ("Esc", "efface le filtre"),
-    ("toute touche", "referme"),
+    ("^U", "start"),
+    ("^L", "rafraîchir"),
+    ("Home/End", "début/fin"),
+    ("Esc", "efface le filtre / quitte"),
 ]
-_DOWN_KEYS: list[tuple[str, str]] = [("R", "réessayer"), ("q", "quitter")]
+_DOWN_KEYS: list[tuple[str, str]] = [("^L", "réessayer"), ("Esc", "quitter")]
 _LOGS_KEYS: list[tuple[str, str]] = [
     ("↑↓ PgUp", "défiler"),
     ("/", "chercher"),
@@ -255,7 +266,7 @@ class DsupApp(App[None]):
         self._wake.clear()
 
     def request_refresh(self) -> None:
-        """Déclenché par R : relance immédiatement le cycle (ou la reconnexion)."""
+        """Déclenché par ^L : relance immédiatement le cycle (ou la reconnexion)."""
         self._wake.set()
 
     @property
@@ -443,6 +454,16 @@ class DsupApp(App[None]):
                 screen.flash_error(err)
 
 
+def _is_name_char(char: str | None) -> bool:
+    """Un caractère possible dans un nom de conteneur : il part dans le filtre."""
+    return (
+        char is not None
+        and len(char) == 1
+        and char.isascii()
+        and (char.isalnum() or char in NAME_WORD_SEPARATORS)
+    )
+
+
 class MainScreen(Screen[None]):
     """Écran principal : la table et ses deux barres, rien d'autre.
 
@@ -453,7 +474,7 @@ class MainScreen(Screen[None]):
 
     def __init__(self) -> None:
         super().__init__()
-        self._mode: Literal["normal", "filter", "confirm", "help"] = "normal"
+        self._mode: Literal["normal", "confirm", "help"] = "normal"
         self._confirm: tuple[str, ContainerInfo] | None = None
         self._flash_active = False
         self._flash_timer: Timer | None = None
@@ -496,7 +517,8 @@ class MainScreen(Screen[None]):
                 (f"maj. {app.refresh_seconds:g} s · {count} {label}", theme.S_FAINT)
             ]
             rows = app.visible_rows()
-            table.update_rows(rows, app.stats, app.pending)
+            widest = max((cell_len(c.name) for c in app.containers.values()), default=0)
+            table.update_rows(rows, app.stats, app.pending, widest_name=widest)
             if rows:
                 table.set_placeholder(None)
             elif app.filter_text:
@@ -505,7 +527,7 @@ class MainScreen(Screen[None]):
                         "◌",
                         theme.S_GREY,
                         "aucun conteneur ne correspond au filtre",
-                        [f"filtre : {app.filter_text} · Esc pour effacer"],
+                        [f"filtre : {app.filter_text} · ⌫ corrige · Esc efface"],
                     )
                 )
             else:
@@ -539,7 +561,7 @@ class MainScreen(Screen[None]):
                     theme.S_RED,
                     "docker non joignable",
                     lines,
-                    footer=f"nouvel essai auto dans {remaining} s · R réessayer maintenant",
+                    footer=f"nouvel essai auto dans {remaining} s · ^L réessayer maintenant",
                 )
             )
         self.query_one(TopBar).set_content(top_left, top_right)
@@ -562,16 +584,18 @@ class MainScreen(Screen[None]):
             return
         bar = self.query_one(BottomBar)
         app = self.dsup
-        if self._mode == "filter":
-            bar.show_prompt("/", app.filter_text)
-            return
         if app.conn_state == "down":
             bar.show_keys(_DOWN_KEYS, right=self._counter_pieces())
             return
-        prefix: list[Piece] = []
         if app.filter_text:
-            prefix = [(f"/{app.filter_text}", theme.S_BLUE), ("  ", theme.TEXT)]
-        bar.show_keys(_MAIN_KEYS, right=self._counter_pieces(), prefix=prefix)
+            shown, total = len(app.visible_rows()), len(app.containers)
+            bar.show_prompt(
+                "/",
+                app.filter_text,
+                right=[(f"{shown} sur {total} · Esc efface", theme.TEXT)],
+            )
+            return
+        bar.show_keys(_MAIN_KEYS, right=self._counter_pieces())
 
     # -------------------------------------------------------------- clavier
 
@@ -579,7 +603,7 @@ class MainScreen(Screen[None]):
         char = event.character
         key = event.key
         if self._mode == "confirm":
-            self._handle_confirm(char)
+            self._handle_confirm(key)
             event.stop()
             return
         if self._mode == "help":
@@ -587,85 +611,82 @@ class MainScreen(Screen[None]):
             self._update_bottom()
             event.stop()
             return
-        if self._mode == "filter":
-            self._handle_filter_key(key, char)
-            event.stop()
-            return
         self._handle_normal_key(key, char, event)
 
-    def _handle_confirm(self, char: str | None) -> None:
+    def _handle_confirm(self, key: str) -> None:
+        """↵ lance l'action ; toute autre touche l'annule et s'arrête là."""
         confirm, self._confirm = self._confirm, None
         self._mode = "normal"
-        if confirm is not None and char == "y":
+        if confirm is not None and key == "enter":
             action, info = confirm
             self.dsup.trigger_action(action, info)
         self._update_bottom()
 
-    def _handle_filter_key(self, key: str, char: str | None) -> None:
-        app = self.dsup
-        if key == "escape":
-            app.filter_text = ""
-            self._mode = "normal"
-        elif key == "enter":
-            self._mode = "normal"
-        elif key == "backspace":
-            app.filter_text = app.filter_text[:-1]
-        elif char and char.isprintable():
-            app.filter_text += char
+    def _set_filter(self, text: str) -> None:
+        """Nouveau filtre : la sélection revient sur la première ligne, pour
+        que ↵ ouvre aussitôt le premier conteneur trouvé."""
+        self.dsup.filter_text = text
         self.refresh_data()
+        self.query_one(ContainerTable).select_first()
 
     def _handle_normal_key(
         self, key: str, char: str | None, event: events.Key
     ) -> None:
         app = self.dsup
         table = self.query_one(ContainerTable)
-        if char in ("j", "k", "g", "G") or key in _NAV_KEYS:
+        if key in _NAV_KEYS:
             # Rien d'autre que le curseur ne change : la table repeint ses
             # deux lignes, sans passer par refresh_data (barres, filtre…).
-            if char == "j" or key == "down":
+            if key == "down":
                 table.move(1)
-            elif char == "k" or key == "up":
+            elif key == "up":
                 table.move(-1)
             elif key == "pagedown":
                 table.move(table.page)
             elif key == "pageup":
                 table.move(-table.page)
-            elif char == "g" or key == "home":
+            elif key == "home":
                 table.select_first()
             else:
                 table.select_last()
             event.stop()
             return
+        if _is_name_char(char):
+            assert char is not None
+            self._set_filter(app.filter_text + char)
+            event.stop()
+            return
+        if key == "backspace":
+            if app.filter_text:
+                self._set_filter(app.filter_text[:-1])
+            event.stop()
+            return
+        if key == "escape":
+            if app.filter_text:
+                self._set_filter("")
+            else:
+                app.exit()
+            event.stop()
+            return
         if char == "/":
-            self._mode = "filter"
+            pass  # l'ancienne touche du filtre : absorbée, on tape directement
         elif key == "enter":
             selected = table.selected
             if selected is not None and app.conn_state == "ok":
                 app.open_detail(selected)
-        elif char in _ACTIONS_CONFIRM:
+        elif key in _ACTIONS:
             selected = table.selected
             if selected is not None and app.conn_state == "ok":
-                action = _ACTIONS_CONFIRM[char]
+                action = _ACTIONS[key]
                 self._confirm = (action, selected)
                 self._mode = "confirm"
                 self._end_flash()
                 self.query_one(BottomBar).show_confirm(action, selected.name)
-        elif char in _ACTIONS_DIRECT:
-            selected = table.selected
-            if selected is not None and app.conn_state == "ok":
-                app.trigger_action(_ACTIONS_DIRECT[char], selected)
-        elif char == "R":
+        elif key == _REFRESH_KEY:
             app.request_refresh()
         elif char == "?":
             self._mode = "help"
             self.query_one(BottomBar).show_keys(_HELP_KEYS)
-        elif char == "q":
-            app.exit()
-        elif key == "escape":
-            if app.filter_text:
-                app.filter_text = ""
-            else:
-                app.exit()
         else:
             return
         event.stop()

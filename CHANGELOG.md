@@ -29,6 +29,22 @@ versionnage [SemVer](https://semver.org/lang/fr/).
 
 ### Modifié
 
+- Liste : taper une lettre filtre aussitôt, sans passer par `/`. Le filtre
+  garde les conteneurs dont le nom, ou l'un de ses mots (séparés par `-`, `_`
+  ou `.`), commence par le texte tapé : `re` trouve `recette-api` comme
+  `mariadb-recette`, mais plus `preprod-crm` ni les images. `⌫` corrige,
+  `Esc` efface puis quitte, le curseur se place sur le premier résultat.
+  `--filter` suit la même règle.
+- Les actions de la liste passent sur Ctrl, pour qu'un nom tapé ne déclenche
+  jamais rien : `^S` stop, `^R` restart, `^K` kill, `^D` rm, `^U` start, `^L`
+  rafraîchir. Toutes demandent confirmation, restart et start compris, et
+  c'est `↵` qui confirme, plus `y` : une lettre tapée après un Ctrl
+  accidentel annule au lieu de valider. `q`, `j`/`k`, `g`/`G` quittent la liste (flèches, `Home`/`End`,
+  `Esc`) ; l'écran de logs garde les siennes.
+- Colonne NOM : elle s'élargit jusqu'au plus long nom tant que l'image garde
+  20 colonnes, et deux espaces la séparent toujours de l'image — un nom
+  tronqué se collait à l'image (« infra-cms-trae…traefik:v3.7 »). Sa largeur
+  ne dépend pas du filtre : les colonnes ne bougent pas pendant la frappe.
 - Barre de l'écran de logs : `j/k` et `g/G` regroupés pour faire place à
   `v copier` sur 80 colonnes.
 - Les barres du bas affichent `↑↓` au lieu de `j/k` : les flèches marchaient

@@ -18,7 +18,14 @@ from dsup.stats import ContainerStats
 from dsup.widgets import Piece, fit, format_bytes, format_cpu, format_duration, strip_from
 
 _STATE_W = 12
-_NAME_W = 15
+# NOM s'élargit jusqu'au plus long nom, tant que l'image garde _IMAGE_MIN
+# colonnes ; en dessous de _NAME_MIN il ne rétrécit jamais.
+_NAME_MIN = 15
+_IMAGE_MIN = 20
+# Séparateurs fixes : un nom (ou une image) tronqué ne touche jamais la
+# colonne suivante — « infra-cms-trae…traefik:v3.7 » se lisait comme un mot.
+_NAME_GAP = "  "
+_IMAGE_GAP = " "
 _CPU_W = 6
 _RAM_W = 6
 _PORTS_W = 8
@@ -57,6 +64,8 @@ class ContainerTable(Widget):
         self._selected_index = 0
         self._offset = 0
         self._painted: list[_LineKey] | None = None
+        self._widest_name = 0
+        self._painted_name_w = 0
 
     # ------------------------------------------------------------- API écran
 
@@ -72,8 +81,18 @@ class ContainerTable(Widget):
         rows: Sequence[ContainerInfo],
         stats: Mapping[str, ContainerStats],
         pending: Mapping[str, str],
+        *,
+        widest_name: int | None = None,
     ) -> None:
+        """`widest_name` : largeur du plus long nom à prévoir. L'écran la tire
+        de tous les conteneurs, filtrés ou non, pour que les colonnes ne
+        bougent pas à chaque lettre du filtre ; à défaut, celle des lignes."""
         self._rows = list(rows)
+        self._widest_name = (
+            widest_name
+            if widest_name is not None
+            else max((cell_len(c.name) for c in self._rows), default=0)
+        )
         self._stats = dict(stats)
         self._pending = dict(pending)
         ids = [c.id for c in self._rows]
@@ -123,7 +142,14 @@ class ContainerTable(Widget):
     def _repaint_changes(self) -> None:
         keys = self._visible_keys()
         before, self._painted = self._painted, keys
-        if self._placeholder is not None or before is None or len(before) != len(keys):
+        name_w, _ = self._columns(self.size.width)
+        moved, self._painted_name_w = name_w != self._painted_name_w, name_w
+        if (
+            self._placeholder is not None
+            or before is None
+            or len(before) != len(keys)
+            or moved  # colonnes décalées : en-tête et lignes, tout change
+        ):
             self.refresh()
             return
         width = self.size.width
@@ -194,8 +220,14 @@ class ContainerTable(Widget):
         self._offset = max(0, min(self._offset, max(0, len(display) - visible)))
 
     def _columns(self, width: int) -> tuple[int, int]:
-        fixed = 2 + _STATE_W + _NAME_W + _CPU_W + _RAM_W + 1 + _PORTS_W + 1 + _UP_W
-        return _NAME_W, max(10, width - fixed)
+        """Largeurs de NOM et d'IMAGE, séparateurs non compris."""
+        fixed = (
+            2 + _STATE_W + len(_NAME_GAP) + len(_IMAGE_GAP)
+            + _CPU_W + _RAM_W + 1 + _PORTS_W + 1 + _UP_W
+        )
+        flexible = width - fixed
+        name_w = max(_NAME_MIN, min(self._widest_name, flexible - _IMAGE_MIN))
+        return name_w, max(10, flexible - name_w)
 
     def _header_line(self, width: int) -> Strip:
         name_w, image_w = self._columns(width)
@@ -203,7 +235,9 @@ class ContainerTable(Widget):
             "  "
             + fit("ÉTAT", _STATE_W)
             + fit("NOM", name_w)
+            + _NAME_GAP
             + fit("IMAGE", image_w)
+            + _IMAGE_GAP
             + fit("CPU", _CPU_W, align="right")
             + fit("RAM", _RAM_W, align="right")
             + " "
@@ -242,7 +276,9 @@ class ContainerTable(Widget):
             ("▸ " if selected else "  ", theme.TEXT),
             (fit(state_text, _STATE_W), state_style),
             (fit(name, name_w), theme.TEXT),
+            (_NAME_GAP, theme.TEXT),
             (fit(image, image_w), theme.S_GREY),
+            (_IMAGE_GAP, theme.TEXT),
             (fit(cpu, _CPU_W, align="right"), theme.TEXT),
             (fit(ram, _RAM_W, align="right"), theme.TEXT),
             (" ", theme.TEXT),
