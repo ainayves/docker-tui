@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 from rich.style import Style
 from textual import events
+from textual.geometry import Region
 from textual.message import Message
 from textual.strip import Strip
 from textual.timer import Timer
@@ -41,6 +42,25 @@ class LogLine(NamedTuple):
     ts: str
     text: str
     level: int
+
+
+class _Row(NamedTuple):
+    """Tout ce dont dépend une ligne de l'écran ; None pour une ligne « ~ ».
+
+    Deux rendus de même clé sont identiques : c'est ce qui permet de ne
+    repeindre que les lignes qui changent et de réutiliser les autres.
+    """
+
+    line: int  # numéro absolu dans le tampon
+    start: int
+    end: int
+    selected: tuple[int, int] | None
+    pad: bool
+    is_cursor: bool
+    query: str
+
+
+_Frame = tuple[list[tuple[int, int, int]], int, tuple[int, int, int, int] | None]
 
 
 def _classify(text: str) -> int:
@@ -112,6 +132,12 @@ class LogView(Widget):
     Ancre et curseur sont repérés par numéro absolu : la sélection reste sur
     le même texte quand de nouvelles lignes évincent les plus anciennes.
     L'affichage est figé tant qu'elle dure.
+
+    Le rendu ne repeint que les lignes dont la clé (`_Row`) change, et garde
+    les lignes déjà rendues : défiler d'une ligne n'en construit qu'une, et de
+    nouveaux logs n'en repeignent aucune quand la vue est remontée. Dans
+    l'onglet du navigateur, où Python tourne sur un processeur émulé, c'est la
+    différence entre une vue qui suit le clavier et une qui traîne.
     """
 
     DEFAULT_CSS = "LogView { width: 1fr; height: 1fr; }"
@@ -152,8 +178,24 @@ class LogView(Widget):
         self._drag_x = 0
         self._drag_dir = 0
         self._drag_timer: Timer | None = None
+        self._painted: list[_Row | None] | None = None
+        self._strips: dict[_Row | None, Strip] = {}
+        self._strips_width = 0
 
     # ------------------------------------------------------------- API écran
+
+    def reset(self) -> None:
+        """Retour à l'état d'une vue neuve : suivi, sans wrap, recherche ni sélection."""
+        self._stop_drag_timer()
+        self._press = None
+        self._anchor = None
+        self._frozen = False
+        self.follow = True
+        self.wrap = False
+        self._offset = 0
+        self._query = ""
+        self._matches = []
+        self._match_pos = -1
 
     def attach(self, buffer: LogBuffer) -> None:
         self._buffer = buffer
@@ -161,12 +203,18 @@ class LogView(Widget):
         self._first = buffer.dropped
         self._lines = ()
         self._vrows = []
+        self._painted = None
         self.refresh()
 
     def on_new_lines(self) -> None:
         if self._query:
             self._matches = self._compute_matches()
-        self.refresh()
+        self._repaint()
+
+    @property
+    def page(self) -> int:
+        """Une page : la hauteur visible moins une ligne de contexte."""
+        return max(1, self.size.height - 1)
 
     def scroll_by(self, delta: int) -> None:
         rows = self._rows()
@@ -174,24 +222,24 @@ class LogView(Widget):
         self._offset = max(0, min(current + delta, self._max_offset(rows)))
         if delta < 0:
             self.follow = False
-        self.refresh()
+        self._repaint()
 
     def goto_top(self) -> None:
         self.follow = False
         self._offset = 0
-        self.refresh()
+        self._repaint()
 
     def goto_end(self) -> None:
         self.follow = True
-        self.refresh()
+        self._repaint()
 
     def toggle_follow(self) -> None:
         self.follow = not self.follow
-        self.refresh()
+        self._repaint()
 
     def toggle_wrap(self) -> None:
         self.wrap = not self.wrap
-        self.refresh()
+        self._repaint()
 
     @property
     def match_count(self) -> int:
@@ -214,14 +262,14 @@ class LogView(Widget):
                 (i for i, li in enumerate(self._matches) if li >= top_line), 0
             )
             self._center_on(self._matches[self._match_pos])
-        self.refresh()
+        self._repaint()
 
     def next_match(self, direction: int) -> None:
         if not self._matches:
             return
         self._match_pos = (self._match_pos + direction) % len(self._matches)
         self._center_on(self._matches[self._match_pos])
-        self.refresh()
+        self._repaint()
 
     # ------------------------------------------------- sélection au clavier
 
@@ -253,7 +301,7 @@ class LogView(Widget):
         self._freeze()
         self._linewise = True
         self._anchor = self._cursor = (self._first + line, 0)
-        self.refresh()
+        self._repaint()
         return True
 
     def move_cursor(self, delta: int) -> None:
@@ -300,7 +348,7 @@ class LogView(Widget):
         if self._frozen:
             self.follow = self._follow_before
             self._frozen = False
-        self.refresh()
+        self._repaint()
 
     def _freeze(self) -> None:
         """Fige l'affichage à sa position courante, suivi mis de côté."""
@@ -319,7 +367,7 @@ class LogView(Widget):
         line = max(self._first, min(absolute, last))
         self._cursor = (line, self._cursor[1])
         self._ensure_visible(line - self._first)
-        self.refresh()
+        self._repaint()
 
     def _selection_span(self) -> tuple[int, int, int, int] | None:
         """(ligne, colonne) de début et de fin exclusive, en indices de
@@ -403,7 +451,7 @@ class LogView(Widget):
             self._anchor = self._press
         if position != self._cursor:
             self._cursor = position
-            self.refresh()
+            self._repaint()
             self.post_message(self.Changed())
 
     def _drag_scroll(self) -> None:
@@ -435,16 +483,21 @@ class LogView(Widget):
 
     # ---------------------------------------------------------------- rendu
 
-    def render_line(self, y: int) -> Strip:
-        width = max(1, self.size.width)
+    def on_resize(self) -> None:
+        self._painted = None  # Textual repeint tout après un redimensionnement
+
+    def _frame(self) -> _Frame:
         rows = self._rows()
-        index = self._current_offset(rows) + y
+        return rows, self._current_offset(rows), self._selection_span()
+
+    def _row_key(self, y: int, frame: _Frame) -> _Row | None:
+        rows, offset, span = frame
+        index = offset + y
         if index >= len(rows):
-            return strip_from([("~", theme.S_DIM)], width)
+            return None
         line_index, start, end = rows[index]
         selected: tuple[int, int] | None = None
         pad = False
-        span = self._selection_span()
         if span is not None and span[0] <= line_index <= span[2]:
             low, low_col, high, high_col = span
             length = len(_display(self._lines[line_index]))
@@ -460,11 +513,48 @@ class LogView(Widget):
             and self._linewise
             and self._first + line_index == self._cursor[0]
         )
-        return strip_from(
-            self._slice_pieces(line_index, start, end, selected, is_cursor),
-            width,
-            pad_style=theme.REVERSE if pad else None,
-        )
+        return _Row(self._first + line_index, start, end, selected, pad, is_cursor, self._query)
+
+    def _repaint(self) -> None:
+        """Repeint les seules lignes dont la clé a changé depuis le dernier rendu."""
+        frame = self._frame()
+        keys = [self._row_key(y, frame) for y in range(self.size.height)]
+        before, self._painted = self._painted, keys
+        if before is None or len(before) != len(keys):
+            self.refresh()
+            return
+        width = self.size.width
+        changed = [
+            Region(0, y, width, 1)
+            for y, (old, new) in enumerate(zip(before, keys))
+            if old != new
+        ]
+        if changed:
+            self.refresh(*changed)
+
+    def render_line(self, y: int) -> Strip:
+        width = max(1, self.size.width)
+        if width != self._strips_width:
+            self._strips.clear()
+            self._strips_width = width
+        key = self._row_key(y, self._frame())
+        strip = self._strips.get(key)
+        if strip is not None:
+            return strip
+        if key is None:
+            strip = strip_from([("~", theme.S_DIM)], width)
+        else:
+            strip = strip_from(
+                self._slice_pieces(
+                    key.line - self._first, key.start, key.end, key.selected, key.is_cursor
+                ),
+                width,
+                pad_style=theme.REVERSE if key.pad else None,
+            )
+        if len(self._strips) > 4 * max(1, self.size.height):
+            self._strips.clear()  # borne la mémoire ; l'écran courant se refait vite
+        self._strips[key] = strip
+        return strip
 
     def _current_offset(self, rows: list[tuple[int, int, int]]) -> int:
         max_offset = self._max_offset(rows)

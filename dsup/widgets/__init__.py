@@ -67,7 +67,7 @@ def format_duration(seconds: float) -> str:
 
 
 def format_ago(seconds: float) -> str:
-    """« il y a … » pour le panneau détail."""
+    """« il y a … » pour la fiche de l'écran détail."""
     total = max(0, int(seconds))
     if total < 60:
         return f"il y a {total} s"

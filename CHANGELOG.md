@@ -23,14 +23,41 @@ versionnage [SemVer](https://semver.org/lang/fr/).
   Copie par `pbcopy`, `wl-copy`, `xclip` ou `xsel`, avec repli sur OSC 52
   quand aucun ne convient (dsup lancé dans une session SSH).
 - La molette fait défiler les logs.
+- `PgUp`/`PgDn` font défiler d'un écran, dans la liste comme dans les logs ;
+  `Home`/`End` équivalent à `g`/`G`. La barre des logs affiche `PgUp` à la
+  place de `g/G`, qui reste actif.
 
 ### Modifié
 
 - Barre de l'écran de logs : `j/k` et `g/G` regroupés pour faire place à
   `v copier` sur 80 colonnes.
+- Les barres du bas affichent `↑↓` au lieu de `j/k` : les flèches marchaient
+  déjà partout, mais rien ne le disait. `j`/`k` restent actifs.
+- Plus de panneau détail à droite des grands terminaux : il ouvrait un flux de
+  logs à chaque arrêt du curseur, ce qui rendait la navigation lente, surtout
+  dans l'onglet du navigateur (un aller-retour par le tunnel SSH par ligne
+  survolée). La liste ne fait plus que déplacer le curseur ; `↵` ouvre
+  l'écran détail, où la fiche du conteneur (id, création, restart, santé,
+  ports, CPU, RAM) précède ses logs, quelle que soit la largeur.
+- Rendu : un déplacement du curseur ne redessine plus que la ligne quittée et
+  la ligne atteinte ; la liste et les barres ne se redessinent plus quand rien
+  ne change, les relevés stats/inspect d'un même cycle ne font qu'un rendu,
+  et l'horloge (UP, compte à rebours) passe à la seconde. Dans l'onglet du
+  navigateur, une touche coûte ~25 ms au lieu de ~160 ms, et le repos 4 % du
+  processeur au lieu de 35 à 50 %.
+- Écran détail : il s'ouvre directement en bas, sur l'historique complet
+  (500 lignes) affiché d'un coup, au lieu de défiler pendant le chargement ;
+  ensuite, au plus quatre rendus par seconde, quel que soit le débit du
+  conteneur, et aucun quand la vue est remontée. L'écran est créé une fois
+  puis réutilisé. Dans l'onglet du navigateur : 0,7 s à la première
+  ouverture et 0,25 s ensuite, au lieu de 2,5 s.
 
 ### Corrigé
 
+- Tous les conteneurs étaient réinspectés à chaque cycle de 2 s : inspect
+  renvoie « running » là où la liste renvoie « Up 3 days », et dsup prenait
+  chaque statut pour un changement. Avec 25 conteneurs : 12 requêtes par
+  seconde et la moitié du processeur de fond, pour rien.
 - Logs en pause (suivi coupé) : la vue glissait toute seule dès que le tampon
   plein évinçait ses lignes les plus anciennes.
 

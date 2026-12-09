@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from typing import Any
 
+import pytest
 from textual import events
 from textual.app import App, ComposeResult
 
@@ -232,3 +235,95 @@ async def test_molette_fait_defiler_et_coupe_le_suivi() -> None:
         await pilot.pause()
         assert not view.follow
         assert view.render_line(4).text.startswith("l36")
+
+
+# ------------------------------------------------------- rendu partiel
+
+
+def _espionne(view: LogView, monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
+    """Note chaque refresh() de la vue : () = tout, sinon les régions."""
+    appels: list[tuple[Any, ...]] = []
+    original = view.refresh
+
+    def espion(*regions: Any, **kwargs: Any) -> Any:
+        appels.append(regions)
+        return original(*regions, **kwargs)
+
+    monkeypatch.setattr(view, "refresh", espion)
+    return appels
+
+
+async def test_repeint_partiel_couvre_toutes_les_lignes_changees(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buffer = LogBuffer(500)
+    buffer.feed(lignes(*(f"ligne {i} " + "x" * (i % 50) for i in range(200))))
+    app = _Banc(buffer)
+    async with app.run_test(size=(60, 12)) as pilot:
+        view = app.query_one(LogView)
+        await pilot.pause()
+        appels = _espionne(view, monkeypatch)
+
+        def ecran() -> list[tuple[Any, ...]]:
+            return [tuple(view.render_line(y)) for y in range(view.size.height)]
+
+        etapes: list[Callable[[], object]] = [
+            lambda: view.scroll_by(-1),
+            lambda: view.scroll_by(-view.page),
+            lambda: view.scroll_by(3),
+            lambda: view.set_search("ligne 1"),
+            lambda: view.next_match(1),
+            lambda: view.start_selection(),
+            lambda: view.move_cursor(-2),
+            lambda: view.move_cursor(-view.page),
+            lambda: view.end_selection(),
+            lambda: view.toggle_wrap(),
+            lambda: view.scroll_by(-5),
+            lambda: view.set_search(""),
+            lambda: view.goto_end(),
+            lambda: view.goto_top(),
+        ]
+        for i, etape in enumerate(etapes):
+            avant = ecran()
+            appels.clear()
+            etape()
+            await pilot.pause()
+            apres = ecran()
+            changees = {y for y, (a, b) in enumerate(zip(avant, apres)) if a != b}
+            if any(regions == () for regions in appels):
+                continue  # repeint complet
+            repeintes = {region.y for regions in appels for region in regions}
+            assert changees <= repeintes, (i, changees, repeintes)
+
+
+async def test_nouvelles_lignes_vue_remontee_ne_repeignent_rien(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buffer = LogBuffer(100)
+    buffer.feed(lignes(*(f"l{i}" for i in range(100))))
+    app = _Banc(buffer)
+    async with app.run_test(size=(40, 10)) as pilot:
+        view = app.query_one(LogView)
+        view.scroll_by(-20)  # remonte : le suivi est coupé
+        await pilot.pause()
+        haut = view.render_line(0).text
+        appels = _espionne(view, monkeypatch)
+        buffer.feed(lignes(*(f"n{i}" for i in range(30))))  # évince aussi l0…l29
+        view.on_new_lines()
+        await pilot.pause()
+        assert appels == []
+        assert view.render_line(0).text == haut
+
+
+async def test_page_fait_defiler_d_un_ecran() -> None:
+    buffer = LogBuffer()
+    buffer.feed(lignes(*(f"l{i}" for i in range(100))))
+    app = _Banc(buffer)
+    async with app.run_test(size=(40, 11)) as pilot:  # vue de 10 lignes
+        view = app.query_one(LogView)
+        await pilot.pause()
+        assert view.render_line(9).text.strip() == "l99"
+        view.scroll_by(-view.page)
+        await pilot.pause()
+        assert view.render_line(9).text.strip() == "l90"  # 9 lignes plus haut
+        assert view.follow is False

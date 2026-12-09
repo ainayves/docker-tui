@@ -25,7 +25,7 @@ dsup · local                                            maj. 2 s · 7 conteneur
   ✖ err 137   batch          acme/batch:0.9               —     — —           —
 ~
 ~
-j/k nav  ↵ logs  / filtre  s stop  r rest.  x kill  d rm  ? aide     ● 5 ◌ 1 ✖ 1
+↑↓ nav  ↵ détail  / filtre  s stop  r rest.  x kill  d rm  ? aide    ● 5 ◌ 1 ✖ 1
 ```
 
 > The interface itself is currently in French, as shown above. Only the
@@ -45,8 +45,10 @@ j/k nav  ↵ logs  / filtre  s stop  r rest.  x kill  d rm  ? aide     ● 5 ◌
   selected container.
 - **Actions where you already are** — start, restart, stop, kill, remove. The
   destructive ones ask for confirmation; the safe ones do not.
-- **A detail panel** opens on the right on terminals of 110 columns or more,
-  with nothing new to learn.
+- **Details on demand.** `↵` opens the selected container: id, creation,
+  restart policy, health, ports, CPU and memory above its live logs. The list
+  itself streams nothing, so moving through it stays instant, even in the
+  browser.
 - **Survives a broken link.** An unreachable daemon degrades the screen and
   retries on its own instead of crashing.
 - **Also in a browser tab.** A Chrome extension puts a button in the toolbar:
@@ -231,12 +233,13 @@ Chrome tab ── unkernel (Linux in WebAssembly, Alpine) ── python3 -m dsup
 
 ## Keyboard shortcuts
 
-| Key | Main screen | | Key | Logs screen |
+| Key | Main screen | | Key | Detail screen |
 |---|---|---|---|---|
-| `j` / `k` | next / previous row (or `↓`/`↑`) | | `j` / `k` | scroll |
-| `g` / `G` | top / bottom of list | | `g` / `G` | top / bottom (G resumes follow) |
+| `↓` / `↑` | next / previous row (or `j`/`k`) | | `↓` / `↑` | scroll (or `j`/`k`) |
+| `PgDn` / `PgUp` | one screen down / up | | `PgDn` / `PgUp` | one screen down / up |
+| `g` / `G` | top / bottom of list (or `Home`/`End`) | | `g` / `G` | top / bottom, G resumes follow (or `Home`/`End`) |
 | `/` | filter by name or image · `Esc` clears | | `/` | search the buffer |
-| `↵` | logs for the selected container | | `n` / `N` | next / previous match |
+| `↵` | details and logs of the selected container | | `n` / `N` | next / previous match |
 | `S` | start *(no confirmation)* | | `f` | toggle live follow |
 | `r` | restart *(no confirmation)* | | `w` | toggle line wrapping |
 | `s` | stop — `y` confirms | | `v` | select lines to copy |
@@ -246,13 +249,16 @@ Chrome tab ── unkernel (Linux in WebAssembly, Alpine) ── python3 -m dsup
 | `?` | show secondary keys | | | |
 | `q` | quit | | | |
 
+The detail screen opens on the newest lines, the last 500 already loaded;
+`PgUp` (`fn`+`↑` on a Mac) walks back through them a screen at a time.
+
 Destructive actions (`s`, `x`, `d`) show an inverted red banner: `y` confirms,
 any other key cancels. Scrolling up in the logs stops the follow; `G` or `f`
 resume it.
 
 ### Copying logs
 
-`v` in the logs screen starts a line selection on the last visible line — or on
+`v` in the detail screen starts a line selection on the last visible line — or on
 the current match after a search. `j`/`k` extend it, `g`/`G` reach the start
 or end of the buffer, `a` takes the whole buffer, `y` or `↵` copies, `Esc`
 cancels. Lines are copied whole: not cut at the screen width, not split by

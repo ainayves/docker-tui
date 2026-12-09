@@ -20,7 +20,6 @@ from typing import Literal, cast
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal
 from textual.screen import Screen
 from textual.timer import Timer
 
@@ -37,25 +36,34 @@ from dsup.docker import (
 from dsup.stats import ContainerStats, StatsCollector
 from dsup.widgets import Piece
 from dsup.widgets.container_table import ContainerTable, message_placeholder
-from dsup.widgets.detail_panel import DetailPanel
+from dsup.widgets.detail_card import DetailCard
 from dsup.widgets.log_view import LogBuffer, LogView
 from dsup.widgets.status_bar import BottomBar, TopBar
 
 RETRY_DELAY_S = 5.0
 LOG_TAIL = 500
-DETAIL_LOG_TAIL = 100
+# Écran détail : relevé du tampon de logs. À l'ouverture, l'historique
+# (LOG_TAIL lignes) est chargé sans rendu intermédiaire, puis affiché d'un
+# coup, déjà en bas ; ensuite, au plus un rendu par LOG_RENDER_EVERY_S.
+LOG_POLL_S = 0.1
+LOG_RENDER_EVERY_S = 0.25
+LOG_LOADING_MAX_S = 1.5
+DETAIL_SCREEN = "detail"
 FLASH_DURATION_S = 4.0
 COPY_FLASH_S = 2.5
-WIDE_LAYOUT_MIN_COLS = 110
+# Les relevés stats/inspect reviennent un par conteneur : on les regroupe
+# pour ne redessiner qu'une fois par rafale.
+ENRICH_COALESCE_S = 0.1
 
 ConnState = Literal["connecting", "ok", "down"]
 
 _ACTIONS_CONFIRM = {"s": "stop", "x": "kill", "d": "rm"}
 _ACTIONS_DIRECT = {"r": "restart", "S": "start"}
+_NAV_KEYS = ("down", "up", "pagedown", "pageup", "home", "end")
 
 _MAIN_KEYS: list[tuple[str, str]] = [
-    ("j/k", "nav"),
-    ("↵", "logs"),
+    ("↑↓", "nav"),
+    ("↵", "détail"),
     ("/", "filtre"),
     ("s", "stop"),
     ("r", "rest."),
@@ -73,7 +81,7 @@ _HELP_KEYS: list[tuple[str, str]] = [
 ]
 _DOWN_KEYS: list[tuple[str, str]] = [("R", "réessayer"), ("q", "quitter")]
 _LOGS_KEYS: list[tuple[str, str]] = [
-    ("j/k g/G", "défiler"),
+    ("↑↓ PgUp", "défiler"),
     ("/", "chercher"),
     ("f", "suivi"),
     ("w", "wrap"),
@@ -81,7 +89,7 @@ _LOGS_KEYS: list[tuple[str, str]] = [
     ("↵/q", "retour"),
 ]
 _SELECT_KEYS: list[tuple[str, str]] = [
-    ("j/k g/G", "étendre"),
+    ("↑↓ g/G", "étendre"),
     ("a", "tout"),
     ("y/↵", "copier"),
     ("Esc", "annuler"),
@@ -91,8 +99,9 @@ _SELECT_KEYS: list[tuple[str, str]] = [
 class LogStreamer:
     """Consomme un flux de logs dans un thread et alimente un LogBuffer.
 
-    Les notifications vers l'UI sont regroupées (≥ 50 ms) pour qu'un flux
-    très bavard ne noie pas la boucle d'événements.
+    Il ne prévient l'interface qu'à la fin du flux : c'est l'écran qui relève
+    le tampon à son rythme (voir LogsScreen._poll_lines), pour que le rendu ne
+    suive jamais le débit d'un conteneur bavard.
     """
 
     def __init__(
@@ -101,7 +110,6 @@ class LogStreamer:
         gateway: DockerGateway,
         container_id: str,
         buffer: LogBuffer,
-        on_lines: Callable[[], None],
         on_end: Callable[[str | None], None],
         tail: int,
     ) -> None:
@@ -109,7 +117,6 @@ class LogStreamer:
         self._gateway = gateway
         self._container_id = container_id
         self._buffer = buffer
-        self._on_lines = on_lines
         self._on_end = on_end
         self._tail = tail
         self._stop = threading.Event()
@@ -133,15 +140,10 @@ class LogStreamer:
         try:
             stream = self._gateway.stream_logs(self._container_id, tail=self._tail)
             self._stream = stream
-            last_notify = 0.0
             for chunk in stream:
                 if self._stop.is_set():
                     return
                 self._buffer.feed(chunk)
-                now = time.monotonic()
-                if now - last_notify >= 0.05:
-                    last_notify = now
-                    self._notify(self._on_lines)
         except DockerError as err:
             error = str(err)
         if not self._stop.is_set():
@@ -158,12 +160,11 @@ class LogStreamer:
 
 
 class DsupApp(App[None]):
-    """Superviseur : un écran principal, un sous-écran logs, rien d'autre."""
+    """Superviseur : un écran principal, un sous-écran détail, rien d'autre."""
 
     TITLE = "dsup"
     CSS = """
     Screen { background: ansi_default; color: ansi_default; }
-    #body { height: 1fr; }
     """
     BINDINGS = [Binding("ctrl+c", "quit", "quitter", show=False, priority=True)]
 
@@ -198,6 +199,7 @@ class DsupApp(App[None]):
         self._to_inspect: list[str] = []
         self._wake = asyncio.Event()
         self._retry_at = 0.0
+        self._refresh_timer: Timer | None = None
 
     # ------------------------------------------------------------ cycle de vie
 
@@ -317,7 +319,7 @@ class DsupApp(App[None]):
                     return
             if container_id in self.containers:
                 self.stats[container_id] = self._collector.update(reading)
-                self._refresh_screens()
+                self._refresh_soon()
 
         async def enrich(container_id: str) -> None:
             async with semaphore:
@@ -325,10 +327,14 @@ class DsupApp(App[None]):
                     info = await asyncio.to_thread(gateway.inspect, container_id)
                 except DockerError:
                     return
-            if container_id in self.containers:
-                self.containers[container_id] = info
+            current = self.containers.get(container_id)
+            if current is not None:
+                # inspect donne State.Status (« running ») là où la liste donne
+                # Status (« Up 3 days ») : garder celui de la liste, sinon le
+                # cycle suivant croit tout changé et réinspecte tout.
+                self.containers[container_id] = replace(info, status_raw=current.status_raw)
                 self._inspected.add((container_id, info.state.value))
-                self._refresh_screens()
+                self._refresh_soon()
 
         await asyncio.gather(
             *(sample(cid) for cid in stats_ids),
@@ -390,23 +396,39 @@ class DsupApp(App[None]):
         self,
         container_id: str,
         buffer: LogBuffer,
-        on_lines: Callable[[], None],
         on_end: Callable[[str | None], None],
         tail: int,
     ) -> LogStreamer | None:
         gateway = self.gateway
         if gateway is None:
             return None
-        streamer = LogStreamer(
-            self, gateway, container_id, buffer, on_lines, on_end, tail
-        )
+        streamer = LogStreamer(self, gateway, container_id, buffer, on_end, tail)
         streamer.start()
         return streamer
+
+    def open_detail(self, info: ContainerInfo) -> None:
+        """Ouvre l'écran détail. Il est créé une fois puis réutilisé : recréer
+        ses widgets à chaque ouverture coûte deux fois plus (composition,
+        styles, trois mises en page), ce qui se sent dans l'onglet du
+        navigateur."""
+        if self.is_screen_installed(DETAIL_SCREEN):
+            cast(LogsScreen, self.get_screen(DETAIL_SCREEN)).show_container(info)
+        else:
+            self.install_screen(LogsScreen(info), name=DETAIL_SCREEN)
+        self.push_screen(DETAIL_SCREEN)
 
     def _tick_spinner(self) -> None:
         if self.conn_state != "ok":
             self.spinner_frame += 1
             self._refresh_screens()
+
+    def _refresh_soon(self) -> None:
+        if self._refresh_timer is None:
+            self._refresh_timer = self.set_timer(ENRICH_COALESCE_S, self._flush_refresh)
+
+    def _flush_refresh(self) -> None:
+        self._refresh_timer = None
+        self._refresh_screens()
 
     def _refresh_screens(self) -> None:
         for screen in self.screen_stack:
@@ -422,7 +444,12 @@ class DsupApp(App[None]):
 
 
 class MainScreen(Screen[None]):
-    """Écran principal : table, panneau détail en grand terminal, barres."""
+    """Écran principal : la table et ses deux barres, rien d'autre.
+
+    Aucun flux de logs ni fiche ici : la navigation ne fait que déplacer le
+    curseur, ce qui la garde instantanée même dans l'onglet du navigateur.
+    `↵` ouvre l'écran détail du conteneur sélectionné.
+    """
 
     def __init__(self) -> None:
         super().__init__()
@@ -430,11 +457,6 @@ class MainScreen(Screen[None]):
         self._confirm: tuple[str, ContainerInfo] | None = None
         self._flash_active = False
         self._flash_timer: Timer | None = None
-        self._detail_buffer = LogBuffer(DETAIL_LOG_TAIL * 3)
-        self._detail_streamer: LogStreamer | None = None
-        self._detail_id: str | None = None
-        self._detail_timer: Timer | None = None
-        self._detail_live = False
 
     @property
     def dsup(self) -> DsupApp:
@@ -442,24 +464,16 @@ class MainScreen(Screen[None]):
 
     def compose(self) -> ComposeResult:
         yield TopBar()
-        with Horizontal(id="body"):
-            yield ContainerTable()
-            yield DetailPanel()
+        yield ContainerTable()
         yield BottomBar()
 
     def on_mount(self) -> None:
-        self.set_interval(0.5, self.refresh_data)
+        # Horloge des durées (UP, compte à rebours) : leur résolution est la
+        # seconde, et seules les lignes qui changent sont redessinées.
+        self.set_interval(1.0, self.refresh_data)
         self.refresh_data()
 
-    def on_unmount(self) -> None:
-        self._stop_detail_stream()
-
     def on_resize(self, event: events.Resize) -> None:
-        panel = self.query_one(DetailPanel)
-        wide = self.size.width >= WIDE_LAYOUT_MIN_COLS
-        panel.display = wide
-        if wide:
-            panel.styles.width = max(34, self.size.width - 80)
         self.refresh_data()
 
     # ---------------------------------------------------------------- rendu
@@ -530,7 +544,6 @@ class MainScreen(Screen[None]):
             )
         self.query_one(TopBar).set_content(top_left, top_right)
         self._update_bottom()
-        self._sync_detail()
 
     def _counter_pieces(self) -> list[Piece]:
         up, stopped, error = self.dsup.counters()
@@ -606,20 +619,29 @@ class MainScreen(Screen[None]):
     ) -> None:
         app = self.dsup
         table = self.query_one(ContainerTable)
-        if char == "j" or key == "down":
-            table.move(1)
-        elif char == "k" or key == "up":
-            table.move(-1)
-        elif char == "g":
-            table.select_first()
-        elif char == "G":
-            table.select_last()
-        elif char == "/":
+        if char in ("j", "k", "g", "G") or key in _NAV_KEYS:
+            # Rien d'autre que le curseur ne change : la table repeint ses
+            # deux lignes, sans passer par refresh_data (barres, filtre…).
+            if char == "j" or key == "down":
+                table.move(1)
+            elif char == "k" or key == "up":
+                table.move(-1)
+            elif key == "pagedown":
+                table.move(table.page)
+            elif key == "pageup":
+                table.move(-table.page)
+            elif char == "g" or key == "home":
+                table.select_first()
+            else:
+                table.select_last()
+            event.stop()
+            return
+        if char == "/":
             self._mode = "filter"
         elif key == "enter":
             selected = table.selected
             if selected is not None and app.conn_state == "ok":
-                app.push_screen(LogsScreen(selected))
+                app.open_detail(selected)
         elif char in _ACTIONS_CONFIRM:
             selected = table.selected
             if selected is not None and app.conn_state == "ok":
@@ -668,74 +690,10 @@ class MainScreen(Screen[None]):
             self._flash_timer = None
         self._update_bottom()
 
-    # -------------------------------------------------------- panneau détail
-
-    def _sync_detail(self) -> None:
-        panel = self.query_one(DetailPanel)
-        if not panel.display:
-            self._stop_detail_stream()
-            return
-        app = self.dsup
-        selected = self.query_one(ContainerTable).selected
-        if selected is None or app.conn_state != "ok":
-            self._stop_detail_stream()
-            panel.set_data(None, None, (), False)
-            return
-        lines = (
-            self._detail_buffer.snapshot()[-DETAIL_LOG_TAIL:]
-            if selected.id == self._detail_id
-            else ()
-        )
-        panel.set_data(selected, app.stats.get(selected.id), lines, self._detail_live)
-        if selected.id != self._detail_id:
-            self._detail_id = selected.id
-            if self._detail_timer is not None:
-                self._detail_timer.stop()
-            self._detail_timer = self.set_timer(0.3, self._restart_detail_stream)
-
-    def _restart_detail_stream(self) -> None:
-        self._stop_detail_stream(keep_id=True)
-        if self._detail_id is None:
-            return
-        self._detail_buffer = LogBuffer(DETAIL_LOG_TAIL * 3)
-        self._detail_streamer = self.dsup.start_log_stream(
-            self._detail_id,
-            self._detail_buffer,
-            self._on_detail_lines,
-            self._on_detail_end,
-            DETAIL_LOG_TAIL,
-        )
-        self._detail_live = self._detail_streamer is not None
-        self._on_detail_lines()
-
-    def _stop_detail_stream(self, keep_id: bool = False) -> None:
-        if self._detail_streamer is not None:
-            self._detail_streamer.stop()
-            self._detail_streamer = None
-        self._detail_live = False
-        if not keep_id:
-            self._detail_id = None
-
-    def _on_detail_lines(self) -> None:
-        if not self.is_mounted:
-            return
-        panel = self.query_one(DetailPanel)
-        selected = self.query_one(ContainerTable).selected
-        if panel.display and selected is not None and selected.id == self._detail_id:
-            panel.set_data(
-                selected,
-                self.dsup.stats.get(selected.id),
-                self._detail_buffer.snapshot()[-DETAIL_LOG_TAIL:],
-                self._detail_live,
-            )
-
-    def _on_detail_end(self, error: str | None) -> None:
-        self._detail_live = False
-        self._on_detail_lines()
-
 
 class LogsScreen(Screen[None]):
-    """Sous-écran logs : suivi temps réel, recherche, wrap, copie.
+    """Sous-écran détail : fiche du conteneur, puis ses logs (suivi temps réel,
+    recherche, wrap, copie).
 
     La sélection est faite par dsup lui-même, au clavier (`v`) ou en glissant
     la souris, jamais par le terminal : celui-ci ne verrait que l'écran
@@ -753,57 +711,126 @@ class LogsScreen(Screen[None]):
         self._note: str | None = None
         self._flash_active = False
         self._flash_timer: Timer | None = None
+        self._loading = False
+        self._opened_at = 0.0
+        self._polled_version = 0
+        self._shown_version = 0
+        self._shown_at = 0.0
+
+    def show_container(self, info: ContainerInfo) -> None:
+        """Prépare une nouvelle ouverture (l'écran est réutilisé, voir open_detail)."""
+        self._info = info
 
     @property
     def dsup(self) -> DsupApp:
         return cast(DsupApp, self.app)
 
     def compose(self) -> ComposeResult:
+        current = self.dsup.containers.get(self._info.id, self._info)
         yield TopBar()
+        yield DetailCard(current, self.dsup.stats.get(current.id), self.app.size.width)
         yield LogView()
         yield BottomBar()
 
     def on_mount(self) -> None:
+        self.set_interval(LOG_POLL_S, self._poll_lines)
+        self.set_interval(1.0, self.refresh_bars)
+
+    def on_screen_resume(self) -> None:
+        """Chaque ouverture : tampon neuf, vue remise à zéro, nouveau flux."""
+        self._stop_stream()
+        self._end_flash_timer()
+        self._buffer = LogBuffer(2000)
+        self._mode = "normal"
+        self._search_text = ""
+        self._note = None
+        self._polled_version = self._shown_version = 0
         view = self.query_one(LogView)
+        view.reset()
         view.attach(self._buffer)
+        current = self.dsup.containers.get(self._info.id, self._info)
+        self.query_one(DetailCard).set_data(current, self.dsup.stats.get(current.id))
         self._streamer = self.dsup.start_log_stream(
-            self._info.id, self._buffer, self._on_lines, self._on_end, LOG_TAIL
+            self._info.id, self._buffer, self._on_end, LOG_TAIL
         )
         if self._streamer is None:
             self._note = "docker non joignable"
-        self.set_interval(1.0, self.refresh_bars)
+        self._loading = self._streamer is not None
+        self._opened_at = time.monotonic()
         self.refresh_bars()
 
+    def on_screen_suspend(self) -> None:
+        self._stop_stream()
+        self._end_flash_timer()
+        self.query_one(LogView).end_selection()
+
     def on_unmount(self) -> None:
+        self._stop_stream()
+
+    def _stop_stream(self) -> None:
         if self._streamer is not None:
             self._streamer.stop()
             self._streamer = None
+        self._loading = False
 
-    def _on_lines(self) -> None:
-        if self.is_mounted:
-            self.query_one(LogView).on_new_lines()
-            self.refresh_bars()
+    def _end_flash_timer(self) -> None:
+        self._flash_active = False
+        if self._flash_timer is not None:
+            self._flash_timer.stop()
+            self._flash_timer = None
+
+    def _poll_lines(self) -> None:
+        """Relève le tampon. Pendant le chargement de l'historique, on attend
+        qu'il soit complet (LOG_TAIL lignes, ou un relevé sans rien de neuf) :
+        un seul rendu, déjà en bas, au lieu d'un défilement à chaque morceau."""
+        if not self.is_current:
+            return
+        version = self._buffer.version
+        now = time.monotonic()
+        if self._loading:
+            arriving = version != self._polled_version
+            self._polled_version = version
+            waited = now - self._opened_at
+            if waited < LOG_LOADING_MAX_S and (
+                version == 0 or (arriving and len(self._buffer) < LOG_TAIL)
+            ):
+                return
+            self._loading = False
+        elif version == self._shown_version or now - self._shown_at < LOG_RENDER_EVERY_S:
+            return
+        self._show_lines()
+
+    def _show_lines(self) -> None:
+        if not self.is_current:
+            return
+        self._shown_version = self._buffer.version
+        self._shown_at = time.monotonic()
+        self.query_one(LogView).on_new_lines()
+        self.refresh_bars()
 
     def _on_end(self, error: str | None) -> None:
         self._note = error if error else "flux terminé"
         self._streamer = None
-        if self.is_mounted:
-            self.refresh_bars()
-            self.query_one(LogView).refresh()
+        self._loading = False
+        self._show_lines()
 
     def refresh_bars(self) -> None:
-        if not self.is_mounted:
+        if not self.is_current:
             return
         app = self.dsup
         view = self.query_one(LogView)
+        current = app.containers.get(self._info.id, self._info)
+        self.query_one(DetailCard).set_data(current, app.stats.get(current.id))
         top_left: list[Piece] = [
-            ("logs", theme.S_BOLD),
-            (f" · {self._info.name} ", theme.TEXT),
-            (f"· {self._info.image}", theme.S_GREY),
+            ("détail", theme.S_BOLD),
+            (f" · {current.name} ", theme.TEXT),
+            (f"· {current.image}", theme.S_GREY),
         ]
         top_right: list[Piece] = []
         if self._note is not None:
             top_right.append((f"{self._note} · ", theme.S_FAINT))
+        elif self._loading:
+            top_right.append(("chargement… · ", theme.S_FAINT))
         elif view.follow:
             top_right.append(("suivi ● · ", theme.S_GREEN))
         else:
@@ -823,7 +850,6 @@ class LogsScreen(Screen[None]):
                 prefix=[("sélection", theme.S_BLUE + theme.S_BOLD), ("  ", theme.TEXT)],
             )
             return
-        current = self.dsup.containers.get(self._info.id, self._info)
         state_text, state_style = theme.state_display(current.state, current.exit_code)
         right: list[Piece] = [
             (f"{current.name} · ", theme.TEXT),
@@ -872,9 +898,13 @@ class LogsScreen(Screen[None]):
             view.scroll_by(1)
         elif char == "k" or key == "up":
             view.scroll_by(-1)
-        elif char == "g":
+        elif key == "pagedown":
+            view.scroll_by(view.page)
+        elif key == "pageup":
+            view.scroll_by(-view.page)
+        elif char == "g" or key == "home":
             view.goto_top()
-        elif char == "G":
+        elif char == "G" or key == "end":
             view.goto_end()
         elif char == "f":
             view.toggle_follow()
@@ -904,9 +934,13 @@ class LogsScreen(Screen[None]):
             view.move_cursor(1)
         elif char == "k" or key == "up":
             view.move_cursor(-1)
-        elif char == "g":
+        elif key == "pagedown":
+            view.move_cursor(view.page)
+        elif key == "pageup":
+            view.move_cursor(-view.page)
+        elif char == "g" or key == "home":
             view.cursor_to_start()
-        elif char == "G":
+        elif char == "G" or key == "end":
             view.cursor_to_end()
         elif char == "a":
             view.select_all()
@@ -960,8 +994,5 @@ class LogsScreen(Screen[None]):
         self._flash_timer = self.set_timer(COPY_FLASH_S, self._end_flash)
 
     def _end_flash(self) -> None:
-        self._flash_active = False
-        if self._flash_timer is not None:
-            self._flash_timer.stop()
-            self._flash_timer = None
+        self._end_flash_timer()
         self.refresh_bars()

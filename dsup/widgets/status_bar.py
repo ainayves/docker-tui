@@ -23,8 +23,11 @@ class TopBar(Widget):
         self._right: list[Piece] = []
 
     def set_content(self, left: Sequence[Piece], right: Sequence[Piece] = ()) -> None:
-        self._left = list(left)
-        self._right = list(right)
+        left, right = list(left), list(right)
+        if (left, right) == (self._left, self._right):
+            return  # inchangé : pas de rendu (l'écran se rafraîchit deux fois par seconde)
+        self._left = left
+        self._right = right
         self.refresh()
 
     def render_line(self, y: int) -> Strip:
@@ -50,9 +53,10 @@ class BottomBar(Widget):
         right: Sequence[Piece] = (),
         overlay: Style | None = None,
     ) -> None:
-        self._left = list(left)
-        self._right = list(right)
-        self._overlay = overlay if overlay is not None else theme.BAR
+        content = (list(left), list(right), overlay if overlay is not None else theme.BAR)
+        if content == (self._left, self._right, self._overlay):
+            return  # inchangé : pas de rendu
+        self._left, self._right, self._overlay = content
         self.refresh()
 
     def show_keys(

@@ -1,92 +1,110 @@
-"""Panneau détail des grands terminaux : fiche du conteneur + fil de logs."""
+"""Fiche du conteneur, en tête de l'écran détail, au-dessus des logs."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from datetime import datetime, timezone
 
+from rich.cells import cell_len
 from textual.strip import Strip
 from textual.widget import Widget
 
 from dsup import theme
 from dsup.docker import ContainerInfo
 from dsup.stats import ContainerStats
-from dsup.widgets import Piece, format_ago, format_bytes, strip_from
-from dsup.widgets.log_view import LogLine
+from dsup.widgets import Piece, format_ago, format_bytes, format_cpu, strip_from
 
-_LEVEL_STYLES = (theme.TEXT, theme.S_ORANGE, theme.S_RED)
+_GAP = "   "
 
 
-class DetailPanel(Widget):
-    """Colonne droite (terminaux larges) : mêmes informations, zéro touche en plus."""
+def card_fields(
+    info: ContainerInfo, stats: ContainerStats | None
+) -> list[list[Piece]]:
+    """Un champ = libellé gris + valeur ; seuls les champs connus apparaissent."""
+    fields: list[list[Piece]] = []
 
-    DEFAULT_CSS = "DetailPanel { width: 40; height: 1fr; display: none; }"
+    def field(label: str, value: Piece) -> None:
+        fields.append([(f"{label} ", theme.S_GREY), value])
 
-    def __init__(self) -> None:
+    field("id", (info.id[:12], theme.TEXT))
+    if info.created_at is not None:
+        age = (datetime.now(timezone.utc) - info.created_at).total_seconds()
+        created = info.created_at.astimezone().strftime("%d-%m %H:%M")
+        field("créé", (f"{created} ({format_ago(age)})", theme.TEXT))
+    if info.restart_policy:
+        field("restart", (info.restart_policy, theme.TEXT))
+    if info.health:
+        field("santé", theme.health_display(info.health))
+    field("ports", (",".join(info.ports) if info.ports else "—", theme.TEXT))
+    if info.state.is_up and stats is not None:
+        if stats.cpu_percent is not None:
+            field("cpu", (format_cpu(stats.cpu_percent), theme.TEXT))
+        if stats.mem_used_bytes is not None:
+            ram = format_bytes(stats.mem_used_bytes)
+            if stats.mem_limit_bytes:
+                ram += f" / {format_bytes(stats.mem_limit_bytes)}"
+            field("ram", (ram, theme.TEXT))
+    return fields
+
+
+def wrap_fields(fields: list[list[Piece]], width: int) -> list[list[Piece]]:
+    """Range les champs en lignes sans jamais couper un champ en deux."""
+    lines: list[list[Piece]] = []
+    current: list[Piece] = []
+    used = 0
+    for pieces in fields:
+        size = sum(cell_len(text) for text, _ in pieces)
+        if current and used + len(_GAP) + size > width:
+            lines.append(current)
+            current, used = [], 0
+        lead = _GAP if current else " "
+        current.append((lead, theme.TEXT))
+        current.extend(pieces)
+        used += len(lead) + size
+    if current:
+        lines.append(current)
+    return lines
+
+
+class DetailCard(Widget):
+    """Fiche sur une ou deux lignes, puis un filet ; la hauteur suit le contenu.
+
+    Un changement de hauteur relance la mise en page de tout l'écran, ce qui
+    coûte cher dans l'onglet du navigateur : la fiche naît déjà à la bonne
+    hauteur (largeur du terminal, qu'elle occupe en entier) et n'y touche
+    ensuite que si le nombre de lignes change vraiment.
+    """
+
+    DEFAULT_CSS = "DetailCard { height: 2; }"
+
+    def __init__(self, info: ContainerInfo, stats: ContainerStats | None, width: int) -> None:
         super().__init__()
-        self._head: list[list[Piece]] = []
-        self._logs: Sequence[LogLine] = ()
+        self._fields = card_fields(info, stats)
+        self._lines = wrap_fields(self._fields, max(1, width))
+        self._height = len(self._lines) + 1
+        self.styles.height = self._height
 
-    def set_data(
-        self,
-        info: ContainerInfo | None,
-        stats: ContainerStats | None,
-        log_lines: Sequence[LogLine],
-        following: bool,
-    ) -> None:
-        self._head = self._build_head(info, stats, following)
-        self._logs = tuple(log_lines)
+    def set_data(self, info: ContainerInfo, stats: ContainerStats | None) -> None:
+        fields = card_fields(info, stats)
+        if fields == self._fields:
+            return  # rien de neuf : pas de rendu inutile
+        self._fields = fields
+        self._layout()
+
+    def on_resize(self) -> None:
+        self._layout()
+
+    def _layout(self) -> None:
+        lines = wrap_fields(self._fields, max(1, self.size.width))
+        if lines == self._lines:
+            return
+        self._lines = lines
+        if len(lines) + 1 != self._height:
+            self._height = len(lines) + 1
+            self.styles.height = self._height
         self.refresh()
-
-    def _build_head(
-        self,
-        info: ContainerInfo | None,
-        stats: ContainerStats | None,
-        following: bool,
-    ) -> list[list[Piece]]:
-        rows: list[list[Piece]] = [[(" détail", theme.S_BOLD)], []]
-        if info is None:
-            rows.append([(" —", theme.S_GREY)])
-            return rows
-
-        def field(label: str, pieces: list[Piece]) -> None:
-            rows.append([(f" {label:<9}", theme.S_GREY), *pieces])
-
-        field("id", [(info.id[:12], theme.TEXT)])
-        field("image", [(info.image, theme.TEXT)])
-        if info.created_at is not None:
-            age = (datetime.now(timezone.utc) - info.created_at).total_seconds()
-            created = info.created_at.astimezone().strftime("%d-%m %H:%M")
-            field("créé", [(f"{created} ({format_ago(age)})", theme.TEXT)])
-        if info.restart_policy:
-            field("restart", [(info.restart_policy, theme.TEXT)])
-        if info.health:
-            field("santé", [theme.health_display(info.health)])
-        field("ports", [(",".join(info.ports) if info.ports else "—", theme.TEXT)])
-        if stats is not None and stats.mem_used_bytes is not None:
-            ram = f"{format_bytes(stats.mem_used_bytes)} / {format_bytes(stats.mem_limit_bytes)}"
-            field("ram", [(ram, theme.TEXT)])
-        rows.append([])
-        follow_piece: Piece = (
-            (" · suivi ●", theme.S_GREEN) if following else (" · suivi ○", theme.S_FAINT)
-        )
-        rows.append([(" logs", theme.S_BOLD), follow_piece])
-        rows.append([(" " + "─" * max(0, self.size.width - 3), theme.S_DIM)])
-        return rows
 
     def render_line(self, y: int) -> Strip:
         width = max(1, self.size.width)
-        border: Piece = ("│", theme.S_DIM)
-        if y < len(self._head):
-            return strip_from([border, *self._head[y]], width)
-        available = max(0, self.size.height - len(self._head))
-        tail = list(self._logs)[-available:] if available else []
-        index = y - len(self._head)
-        if index < len(tail):
-            line = tail[index]
-            pieces: list[Piece] = [border, (" ", theme.TEXT)]
-            if line.ts:
-                pieces.append((f"{line.ts} ", theme.S_GREY))
-            pieces.append((line.text, _LEVEL_STYLES[line.level]))
-            return strip_from(pieces, width)
-        return strip_from([border, ("~", theme.S_DIM)], width)
+        if y < len(self._lines):
+            return strip_from(self._lines[y], width)
+        return strip_from([("─" * width, theme.S_DIM)], width)

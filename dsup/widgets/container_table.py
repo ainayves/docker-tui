@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from rich.cells import cell_len
 from rich.style import Style
+from textual.geometry import Region
 from textual.strip import Strip
 from textual.widget import Widget
 
@@ -31,8 +32,18 @@ class Placeholder:
     rows: list[list[Piece]]
 
 
+# Ce qu'affiche une ligne de la liste, pour savoir si elle a changé.
+_LineKey = tuple[object, ...]
+
+
 class ContainerTable(Widget):
-    """Liste des conteneurs, rendue ligne à ligne (aucun fond peint)."""
+    """Liste des conteneurs, rendue ligne à ligne (aucun fond peint).
+
+    Seules les lignes dont le contenu change sont redessinées : déplacer le
+    curseur en repeint deux, le rafraîchissement périodique aucune quand rien
+    ne bouge. Dans l'onglet du navigateur, où Python tourne sur un processeur
+    émulé, c'est ce qui rend la navigation fluide.
+    """
 
     DEFAULT_CSS = "ContainerTable { width: 1fr; height: 1fr; }"
 
@@ -45,6 +56,7 @@ class ContainerTable(Widget):
         self._selected_id: str | None = None
         self._selected_index = 0
         self._offset = 0
+        self._painted: list[_LineKey] | None = None
 
     # ------------------------------------------------------------- API écran
 
@@ -75,10 +87,13 @@ class ContainerTable(Widget):
             self._selected_id = None
             self._selected_index = 0
         self._ensure_visible()
-        self.refresh()
+        self._repaint_changes()
 
     def set_placeholder(self, placeholder: Placeholder | None) -> None:
+        if placeholder == self._placeholder:
+            return
         self._placeholder = placeholder
+        self._painted = None
         self.refresh()
 
     def move(self, delta: int) -> None:
@@ -87,7 +102,43 @@ class ContainerTable(Widget):
         self._selected_index = max(0, min(self._selected_index + delta, len(self._rows) - 1))
         self._selected_id = self._rows[self._selected_index].id
         self._ensure_visible()
+        self._repaint_changes()
+
+    def on_resize(self) -> None:
+        self._ensure_visible()
+        self._painted = None
         self.refresh()
+
+    # ------------------------------------------------------- rendu partiel
+
+    def _visible_keys(self) -> list[_LineKey]:
+        """Le contenu de chaque ligne visible sous l'en-tête, dans l'ordre."""
+        visible = max(0, self.size.height - 1)
+        window = self._display_rows()[self._offset : self._offset + visible]
+        return [
+            ("detail", self._detail_text(info)) if kind == "detail" else self._row_cells(info)
+            for kind, info in window
+        ]
+
+    def _repaint_changes(self) -> None:
+        keys = self._visible_keys()
+        before, self._painted = self._painted, keys
+        if self._placeholder is not None or before is None or len(before) != len(keys):
+            self.refresh()
+            return
+        width = self.size.width
+        changed = [
+            Region(0, 1 + y, width, 1)
+            for y, (old, new) in enumerate(zip(before, keys))
+            if old != new
+        ]
+        if changed:
+            self.refresh(*changed)
+
+    @property
+    def page(self) -> int:
+        """Lignes visibles sous l'en-tête, moins une de contexte."""
+        return max(1, self.size.height - 2)
 
     def select_first(self) -> None:
         self.move(-len(self._rows))
@@ -162,8 +213,9 @@ class ContainerTable(Widget):
         )
         return strip_from([(text, theme.S_GREY)], width)
 
-    def _row_line(self, info: ContainerInfo, width: int) -> Strip:
-        name_w, image_w = self._columns(width)
+    def _row_cells(
+        self, info: ContainerInfo
+    ) -> tuple[bool, str, Style, str, str, str, str, str, str]:
         selected = info.id == self._selected_id
         pending = self._pending.get(info.id)
         state_text, state_style = theme.state_display(info.state, info.exit_code, pending)
@@ -177,11 +229,20 @@ class ContainerTable(Widget):
             uptime = format_duration(delta.total_seconds())
         else:
             uptime = "—"
+        return (
+            selected, state_text, state_style, info.name, info.image, cpu, ram, ports, uptime
+        )
+
+    def _row_line(self, info: ContainerInfo, width: int) -> Strip:
+        name_w, image_w = self._columns(width)
+        (
+            selected, state_text, state_style, name, image, cpu, ram, ports, uptime
+        ) = self._row_cells(info)
         pieces: list[Piece] = [
             ("▸ " if selected else "  ", theme.TEXT),
             (fit(state_text, _STATE_W), state_style),
-            (fit(info.name, name_w), theme.TEXT),
-            (fit(info.image, image_w), theme.S_GREY),
+            (fit(name, name_w), theme.TEXT),
+            (fit(image, image_w), theme.S_GREY),
             (fit(cpu, _CPU_W, align="right"), theme.TEXT),
             (fit(ram, _RAM_W, align="right"), theme.TEXT),
             (" ", theme.TEXT),
@@ -192,10 +253,15 @@ class ContainerTable(Widget):
         overlay = theme.REVERSE if selected else None
         return strip_from(pieces, width, overlay=overlay)
 
-    def _detail_line(self, info: ContainerInfo, width: int) -> Strip:
+    @staticmethod
+    def _detail_text(info: ContainerInfo) -> str:
         detail = f"redémarre · essai {info.restart_count}"
         if info.exit_code is not None:
             detail += f" · dernier code : {info.exit_code}"
+        return detail
+
+    def _detail_line(self, info: ContainerInfo, width: int) -> Strip:
+        detail = self._detail_text(info)
         return strip_from([("  └ ", theme.S_ORANGE), (detail, theme.S_GREY)], width)
 
     def _placeholder_line(self, y: int, width: int) -> Strip:
