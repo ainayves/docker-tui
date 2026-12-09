@@ -50,6 +50,11 @@ LOG_TAIL = 500
 LOG_POLL_S = 0.1
 LOG_RENDER_EVERY_S = 0.25
 LOG_LOADING_MAX_S = 1.5
+# L'historique est réputé complet après ce nombre de relevés de suite sans
+# ligne nouvelle. Un seul ne suffit pas : un lecteur calé un instant (machine
+# chargée, onglet du navigateur) passait pour la fin de l'historique, d'où un
+# rendu partiel puis un défilement — exactement ce que le chargement évite.
+LOG_QUIET_POLLS = 2
 DETAIL_SCREEN = "detail"
 FLASH_DURATION_S = 4.0
 COPY_FLASH_S = 2.5
@@ -735,6 +740,7 @@ class LogsScreen(Screen[None]):
         self._loading = False
         self._opened_at = 0.0
         self._polled_version = 0
+        self._quiet_polls = 0
         self._shown_version = 0
         self._shown_at = 0.0
 
@@ -766,6 +772,7 @@ class LogsScreen(Screen[None]):
         self._search_text = ""
         self._note = None
         self._polled_version = self._shown_version = 0
+        self._quiet_polls = 0
         view = self.query_one(LogView)
         view.reset()
         view.attach(self._buffer)
@@ -802,18 +809,24 @@ class LogsScreen(Screen[None]):
 
     def _poll_lines(self) -> None:
         """Relève le tampon. Pendant le chargement de l'historique, on attend
-        qu'il soit complet (LOG_TAIL lignes, ou un relevé sans rien de neuf) :
-        un seul rendu, déjà en bas, au lieu d'un défilement à chaque morceau."""
+        qu'il soit complet (LOG_TAIL lignes, ou LOG_QUIET_POLLS relevés de
+        suite sans rien de neuf) : un seul rendu, déjà en bas, au lieu d'un
+        défilement à chaque morceau."""
         if not self.is_current:
             return
         version = self._buffer.version
         now = time.monotonic()
         if self._loading:
-            arriving = version != self._polled_version
-            self._polled_version = version
+            if version != self._polled_version:
+                self._polled_version = version
+                self._quiet_polls = 0
+            elif version:
+                self._quiet_polls += 1
             waited = now - self._opened_at
-            if waited < LOG_LOADING_MAX_S and (
-                version == 0 or (arriving and len(self._buffer) < LOG_TAIL)
+            if (
+                waited < LOG_LOADING_MAX_S
+                and len(self._buffer) < LOG_TAIL
+                and self._quiet_polls < LOG_QUIET_POLLS
             ):
                 return
             self._loading = False

@@ -5,6 +5,18 @@ versionnage [SemVer](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Corrigé
+
+- Ouverture du détail : un lecteur de logs calé un instant (machine chargée,
+  onglet du navigateur) passait pour la fin de l'historique, d'où un rendu
+  partiel puis un défilement. Il faut désormais deux relevés de suite sans
+  ligne nouvelle (~0,2 s) pour clore le chargement.
+- Liste : après un redimensionnement ou la fin d'un message plein écran, le
+  rafraîchissement suivant repeignait tout l'écran, même sans changement.
+- Ces deux courses faisaient échouer la CI par intermittence (macOS 3.13,
+  Ubuntu 3.12) ; elles sont désormais couvertes par des tests qui ne
+  dépendent plus de la vitesse de la machine.
+
 ## [0.2.0] — 2026-12-09
 
 ### Ajouté

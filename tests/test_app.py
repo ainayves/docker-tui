@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 from conftest import FakeGateway, make_container
 
+import dsup.app
 from dsup import clipboard
 from dsup.app import LOG_TAIL, DsupApp, LogsScreen, MainScreen
 from dsup.docker import (
@@ -351,6 +353,24 @@ async def test_rafraichissement_sans_changement_ne_repeint_rien(
         assert spied == [[], [], []]
 
 
+async def test_redimensionnement_tardif_ne_reporte_aucun_repeint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # En CI, le Resize du tableau arrivait parfois après le dernier relevé :
+    # le rafraîchissement suivant, sans aucun changement, repeignait tout.
+    app = build_app(FakeGateway(containers=fleet()))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for(lambda: len(app.containers) == 3)
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, MainScreen)
+        table = screen.query_one(ContainerTable)
+        table.on_resize()
+        calls = _spy_refresh(monkeypatch, table)
+        screen.refresh_data()
+        assert calls == []
+
+
 async def test_ecran_detail_affiche_la_fiche() -> None:
     gateway = FakeGateway(containers=fleet())
     gateway.readings["1" * 64] = StatsReading("1" * 64, None, None, 96 * 2**20, 2**30)
@@ -442,6 +462,51 @@ async def test_ouverture_un_seul_rendu_deja_en_bas(monkeypatch: pytest.MonkeyPat
         assert renders == [LOG_TAIL]
         view = screen.query_one(LogView)
         assert view.render_line(view.size.height - 1).text.strip() == f"ligne {LOG_TAIL - 1}"
+
+
+class StallingGateway(FakeGateway):
+    """Livre l'historique puis se tait, flux ouvert, comme `docker logs -f`."""
+
+    def __init__(self, containers: list[ContainerInfo]) -> None:
+        super().__init__(containers=containers)
+        self.release = threading.Event()
+
+    def stream_logs(
+        self, container_id: str, tail: int, timestamps: bool = True
+    ) -> LogStream:
+        lines = list(self.log_lines.get(container_id, []))
+
+        def follow() -> Iterator[bytes]:
+            yield from lines
+            self.release.wait(5)
+
+        return LogStream(follow())
+
+
+async def test_un_seul_releve_vide_ne_clot_pas_le_chargement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Relevés faits à la main : aucune dépendance à la vitesse de la machine.
+    monkeypatch.setattr(dsup.app, "LOG_POLL_S", 3600.0)
+    monkeypatch.setattr(dsup.app, "LOG_LOADING_MAX_S", 3600.0)
+    gateway = StallingGateway(fleet())
+    gateway.log_lines["1" * 64] = [f"ligne {i}\n".encode() for i in range(10)]
+    app = build_app(gateway)
+    try:
+        async with app.run_test(size=(80, 24)) as pilot:
+            await wait_for(lambda: len(app.containers) == 3)
+            await pilot.pause()
+            await pilot.press("enter")
+            screen = app.screen
+            assert isinstance(screen, LogsScreen)
+            await wait_for(lambda: len(screen._buffer) == 10)
+            screen._poll_lines()  # des lignes sont arrivées
+            screen._poll_lines()  # un relevé vide : peut-être un simple calage
+            assert screen._loading
+            screen._poll_lines()  # deux de suite : l'historique est complet
+            assert not screen._loading
+    finally:
+        gateway.release.set()
 
 
 async def test_touches_de_page_dans_la_liste_et_les_logs() -> None:

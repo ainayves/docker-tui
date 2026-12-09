@@ -112,8 +112,7 @@ class ContainerTable(Widget):
         if placeholder == self._placeholder:
             return
         self._placeholder = placeholder
-        self._painted = None
-        self.refresh()
+        self._repaint_all()
 
     def move(self, delta: int) -> None:
         if not self._rows:
@@ -125,7 +124,18 @@ class ContainerTable(Widget):
 
     def on_resize(self) -> None:
         self._ensure_visible()
-        self._painted = None
+        self._repaint_all()
+
+    def _repaint_all(self) -> None:
+        """Tout redessiner, et retenir aussitôt ce qui est peint.
+
+        Laisser `_painted` vide reportait un second repeint complet au relevé
+        suivant, quel qu'il soit : selon l'ordre des événements (le Resize du
+        tableau traité après le dernier relevé), un rafraîchissement où rien
+        n'a changé repeignait tout l'écran.
+        """
+        self._painted = self._visible_keys() if self._placeholder is None else None
+        self._painted_name_w, _ = self._columns(self.size.width)
         self.refresh()
 
     # ------------------------------------------------------- rendu partiel
