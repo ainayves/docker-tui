@@ -387,6 +387,29 @@ def allowed_origin() -> str:
     return f"chrome-extension://{EXTENSION_ID}/"
 
 
+def refresh_extension() -> None:
+    """Met l'extension au niveau du dsup installé (voir dsup.web.refresh).
+
+    Le pont est le seul code de dsup que Chrome exécute, et il tourne avec le
+    Python où dsup est installé : c'est donc ici qu'une mise à jour par pip
+    rejoint l'extension, avant la réponse au premier `hello` — l'onglet charge
+    ensuite la nouvelle archive. Un échec est signalé à Chrome (stderr, son
+    journal) mais n'empêche jamais le pont de servir.
+    """
+    try:
+        from dsup import web  # ici : web importe ce module
+
+        written = web.refresh()
+    except Exception as exc:  # tout échec : le réseau de l'onglet passe avant
+        print(f"dsup-bridge : extension non mise à jour : {exc}", file=sys.stderr)
+        return
+    if written:
+        print(
+            f"dsup-bridge : extension mise à jour ({', '.join(written)})",
+            file=sys.stderr,
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Point d'entrée lancé par Chrome, jamais par un humain.
 
@@ -405,6 +428,7 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    refresh_extension()
     try:
         asyncio.run(_serve_stdio())
     except BridgeError as err:

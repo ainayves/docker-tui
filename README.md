@@ -197,8 +197,14 @@ dsup --install-web
 
 Then, once, in Chrome: open `chrome://extensions`, turn on *Developer mode*,
 *Load unpacked* → `~/.dsup/web/extension`, and pin `dsup` from the puzzle-piece
-menu. After upgrading `dsup`, run `dsup --install-web` again and press the
-reload arrow on the extension. `dsup --uninstall-web` removes it all.
+menu. `dsup --uninstall-web` removes it all.
+
+Upgrades need nothing more: `pip` cannot run code at install time, but Chrome
+starts `dsup.bridge` with the Python `dsup` is installed in, each time the
+popup or a tab opens, and the bridge first brings the extension in line with
+the installed `dsup` — only the files that changed are rewritten. The next tab
+runs the new version. Only a new unkernel version, which has to be downloaded,
+asks for `dsup --install-web` again; the tab says so.
 
 What happens behind the button:
 

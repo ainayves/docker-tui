@@ -329,5 +329,28 @@ def test_main_refuse_un_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     assert bridge.main([bridge.allowed_origin()]) == 2
 
 
+def test_le_pont_met_l_extension_a_jour(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from dsup import web
+
+    monkeypatch.setattr(web, "refresh", lambda: ["guest/dsup.tar.gz"])
+    bridge.refresh_extension()
+    assert "guest/dsup.tar.gz" in capsys.readouterr().err
+
+
+def test_un_echec_de_mise_a_jour_n_arrete_pas_le_pont(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from dsup import web
+
+    def panne() -> list[str]:
+        raise PermissionError("lecture seule")
+
+    monkeypatch.setattr(web, "refresh", panne)
+    bridge.refresh_extension()  # ne lève pas
+    assert "lecture seule" in capsys.readouterr().err
+
+
 def test_origine_autorisee() -> None:
     assert bridge.allowed_origin() == f"chrome-extension://{bridge.EXTENSION_ID}/"

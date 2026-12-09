@@ -21,10 +21,16 @@ compromission.
 
 Rien n'est exécuté avec des droits élevés, et rien n'est installé hors du
 dossier personnel.
+
+Ensuite, les mises à jour de dsup se propagent seules : `pip install` ne peut
+rien exécuter, mais Chrome lance le pont avec le Python où dsup est installé,
+à chaque ouverture de la popup ou d'un onglet. Le pont appelle alors
+`refresh()`, qui remet l'extension au niveau du dsup installé (voir là).
 """
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import json
@@ -342,38 +348,78 @@ def manifest_version(version: str) -> str:
     return ".".join(parts) or "0"
 
 
-def _copy_extension_sources(root: Path) -> None:
+def extension_files() -> dict[str, bytes]:
+    """Ce que dsup lui-même met dans l'extension, chemin → contenu.
+
+    Tout, sauf les téléchargements (unkernel, Alpine, xterm.js) : les sources
+    de l'extension, son manifeste à la version de dsup, l'archive de dsup pour
+    l'invité, et config.json en dernier — c'est lui qui dit à l'onglet de quel
+    dsup vient l'extension. Contenu reproductible : deux appels sur le même
+    dsup rendent les mêmes octets, ce qui permet à `refresh()` de ne réécrire
+    que ce qui a changé.
+    """
+    files: dict[str, bytes] = {}
     source = resources.files("dsup") / "extension"
     for relative, node in _walk(source):
-        dest = root / relative
-        dest.parent.mkdir(parents=True, exist_ok=True)
         if relative == "manifest.json":
             manifest = json.loads(node.read_text(encoding="utf-8"))
             manifest["version"] = manifest_version(__version__)
             manifest["version_name"] = __version__
-            dest.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+            text = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+            files[relative] = text.encode("utf-8")
         else:
-            dest.write_bytes(node.read_bytes())
+            files[relative] = node.read_bytes()
+    files["guest/dsup.tar.gz"] = guest_archive()
     config = {"dsup_version": __version__, "unkernel_version": UNKERNEL_VERSION}
-    (root / "config.json").write_text(json.dumps(config, indent=2) + "\n")
+    files["config.json"] = (json.dumps(config, indent=2) + "\n").encode("utf-8")
+    return files
+
+
+# Date fixe des fichiers de l'archive : avec la date réelle (celle de
+# l'installation), chaque `pip install` changerait l'archive sans rien changer
+# au code. Pas 0 : le tar de GNU signale les dates de 1970.
+_ARCHIVE_MTIME = 1_700_000_000
 
 
 def guest_archive() -> bytes:
     """Le paquet dsup de cette machine, pour l'invité : .py et py.typed.
 
     L'onglet exécute ainsi la version installée ici, publiée ou non. Le
-    dossier `extension/` reste dehors : l'invité n'en a que faire.
+    dossier `extension/` reste dehors : l'invité n'en a que faire. Les octets
+    ne dépendent que du code : dates, propriétaires et en-tête gzip sont fixes.
     """
     package = Path(__file__).resolve().parent
     buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-        for path in sorted(package.rglob("*")):
-            relative = path.relative_to(package)
-            if relative.parts[0] in {"extension", "__pycache__"} or "__pycache__" in relative.parts:
-                continue
-            if path.is_file() and (path.suffix == ".py" or path.name == "py.typed"):
-                archive.add(path, arcname=str(Path("dsup") / relative), recursive=False)
+    with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=_ARCHIVE_MTIME) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+            for path in sorted(package.rglob("*")):
+                relative = path.relative_to(package)
+                if relative.parts[0] in {"extension", "__pycache__"} or "__pycache__" in relative.parts:
+                    continue
+                if not (path.is_file() and (path.suffix == ".py" or path.name == "py.typed")):
+                    continue
+                data = path.read_bytes()
+                info = tarfile.TarInfo(str(Path("dsup") / relative))
+                info.size = len(data)
+                info.mtime = _ARCHIVE_MTIME
+                info.mode = 0o644
+                archive.addfile(info, io.BytesIO(data))
     return buffer.getvalue()
+
+
+def _write_atomic(dest: Path, data: bytes) -> None:
+    """Écrit `dest` d'un coup : un onglet qui le lit au même moment voit
+    l'ancien contenu ou le nouveau, jamais un fichier à moitié écrit."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=".part-")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        tmp.chmod(0o644)
+        os.replace(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 # ------------------------------------------------------------------ pont natif
@@ -451,12 +497,12 @@ def install(*, fetch: Fetch = _fetch, log: Callable[[str], None] = print) -> Ins
     staging = root / "extension.new"
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
-    _copy_extension_sources(staging)
+    for relative, data in extension_files().items():
+        dest = staging / relative
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
     for artifact, path in sources:
         _extract(artifact, path, staging)
-    guest = staging / "guest"
-    guest.mkdir(exist_ok=True)
-    (guest / "dsup.tar.gz").write_bytes(guest_archive())
 
     final = extension_dir()
     old = root / "extension.old"
@@ -468,6 +514,42 @@ def install(*, fetch: Fetch = _fetch, log: Callable[[str], None] = print) -> Ins
 
     registered = _register_bridge(_write_launcher())
     return InstallReport(extension=final, browsers=registered, downloaded=downloaded)
+
+
+def refresh() -> list[str]:
+    """Remet l'extension installée au niveau du dsup installé, sans réseau.
+
+    Appelé par le pont à chaque démarrage, donc à chaque ouverture de la
+    popup ou d'un onglet : après un `pip install --upgrade`, l'onglet suivant
+    exécute le nouveau dsup sans qu'on relance `--install-web`. Seuls les
+    fichiers dont le contenu diffère sont réécrits, un par un et d'un coup —
+    pas d'échange de dossier, qu'un onglet en train de charger verrait vide.
+
+    Ne fait rien si le mode navigateur n'est pas installé : l'installer
+    télécharge et touche aux dossiers de Chrome, ce qui reste une décision de
+    l'utilisateur. Rien non plus si dsup attend une autre version d'unkernel :
+    il faut la télécharger, c'est le travail de `install()` — l'onglet le dit.
+
+    Renvoie les fichiers réécrits.
+    """
+    root = extension_dir()
+    try:
+        config = json.loads((root / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(config, dict) or config.get("unkernel_version") != UNKERNEL_VERSION:
+        return []
+    written: list[str] = []
+    for relative, data in extension_files().items():
+        dest = root / relative
+        try:
+            if dest.read_bytes() == data:
+                continue
+        except OSError:
+            pass
+        _write_atomic(dest, data)
+        written.append(relative)
+    return written
 
 
 def uninstall() -> list[Path]:

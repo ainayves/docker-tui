@@ -29,6 +29,13 @@ versionnage [SemVer](https://semver.org/lang/fr/).
 
 ### Modifié
 
+- Mode navigateur : plus besoin de relancer `dsup --install-web` après une
+  mise à jour de dsup. Le pont, que Chrome lance avec le Python où dsup est
+  installé à chaque ouverture de la popup ou d'un onglet, remet d'abord
+  l'extension au niveau du dsup installé — seuls les fichiers changés sont
+  réécrits, sans réseau. Une nouvelle version d'unkernel, à télécharger,
+  reste du ressort de `--install-web`. L'archive de dsup pour l'invité est
+  désormais reproductible (dates et en-têtes fixes).
 - Liste : taper une lettre filtre aussitôt, sans passer par `/`. Le filtre
   garde les conteneurs dont le nom, ou l'un de ses mots (séparés par `-`, `_`
   ou `.`), commence par le texte tapé : `re` trouve `recette-api` comme

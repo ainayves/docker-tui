@@ -207,8 +207,9 @@ Dernière étape, une seule fois, dans Chrome :
   3. « Charger l'extension non empaquetée » → {report.extension}
   4. épinglez dsup (icône puzzle de la barre d'outils) : le bouton est prêt.
 
-Après une mise à jour de dsup : relancez dsup --install-web, puis le bouton ⟳
-de dsup dans chrome://extensions."""
+Les mises à jour de dsup suivent seules : à chaque ouverture, le pont remet
+l'extension au niveau du dsup installé. Seule une nouvelle version d'unkernel
+demande de relancer dsup --install-web ; l'onglet le signale."""
     )
     return 0
 

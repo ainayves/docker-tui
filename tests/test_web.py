@@ -261,6 +261,64 @@ def test_desinstallation(depot: _Depot) -> None:
     assert web.uninstall() == []
 
 
+# ------------------------------------------------------------------ mise à jour
+
+
+def test_archive_reproductible() -> None:
+    # Mêmes octets d'un appel à l'autre : refresh() ne réécrit que le changé.
+    assert web.guest_archive() == web.guest_archive()
+    with tarfile.open(fileobj=io.BytesIO(web.guest_archive())) as archive:
+        membres = archive.getmembers()
+    assert {m.mtime for m in membres} == {web._ARCHIVE_MTIME}
+    assert {(m.uid, m.gid, m.mode) for m in membres} == {(0, 0, 0o644)}
+
+
+def test_refresh_sans_installation_ne_fait_rien() -> None:
+    # Installer télécharge et touche à Chrome : jamais sans --install-web.
+    assert web.refresh() == []
+    assert not web.web_dir().exists()
+
+
+def test_refresh_apres_installation_rien_a_reecrire(depot: _Depot) -> None:
+    web.install(fetch=depot, log=lambda _: None)
+    assert web.refresh() == []
+
+
+def test_refresh_rattrape_une_mise_a_jour_de_dsup(depot: _Depot) -> None:
+    web.install(fetch=depot, log=lambda _: None)
+    ext = web.extension_dir()
+    # L'extension d'une version précédente : autre code, autre version.
+    (ext / "guest" / "dsup.tar.gz").write_bytes(b"ancien dsup")
+    (ext / "term.js").write_text("// ancien")
+    config = json.loads((ext / "config.json").read_text())
+    config["dsup_version"] = "0.0.1"
+    (ext / "config.json").write_text(json.dumps(config))
+
+    reecrits = web.refresh()
+
+    assert reecrits == ["term.js", "guest/dsup.tar.gz", "config.json"]
+    attendus = web.extension_files()
+    for nom in reecrits:
+        assert (ext / nom).read_bytes() == attendus[nom], nom
+    assert json.loads((ext / "config.json").read_text())["dsup_version"] == __version__
+    # Les téléchargements ne bougent pas, aucun fichier temporaire ne traîne.
+    assert (ext / "vendor/lib/web.mjs").read_bytes() == b"export {};"
+    assert not list(ext.rglob(".part-*"))
+    assert web.refresh() == []
+
+
+def test_refresh_laisse_une_autre_version_d_unkernel_a_install(depot: _Depot) -> None:
+    web.install(fetch=depot, log=lambda _: None)
+    ext = web.extension_dir()
+    config = json.loads((ext / "config.json").read_text())
+    config["unkernel_version"] = "0.0.0-ancien"
+    (ext / "config.json").write_text(json.dumps(config))
+    (ext / "term.js").write_text("// ancien")
+    # Il faudrait télécharger : refresh() s'abstient, l'onglet le signale.
+    assert web.refresh() == []
+    assert (ext / "term.js").read_text() == "// ancien"
+
+
 # ------------------------------------------------------------------ détails
 
 
