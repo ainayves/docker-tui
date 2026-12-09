@@ -439,6 +439,10 @@ class SlowGateway(FakeGateway):
 
 
 async def test_ouverture_un_seul_rendu_deja_en_bas(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Le plafond de chargement (1,5 s) n'est pas l'objet du test : sur les
+    # runners macOS, sleep(0.001) dure 4 à 5 ms et l'historique lent mettait
+    # plus de 1,5 s à arriver — rendu partiel au plafond, test rouge.
+    monkeypatch.setattr(dsup.app, "LOG_LOADING_MAX_S", 30.0)
     gateway = SlowGateway(containers=fleet())
     gateway.log_lines["1" * 64] = [f"ligne {i}\n".encode() for i in range(LOG_TAIL)]
     renders: list[int] = []
@@ -456,7 +460,7 @@ async def test_ouverture_un_seul_rendu_deja_en_bas(monkeypatch: pytest.MonkeyPat
         await pilot.press("enter")
         screen = app.screen
         assert isinstance(screen, LogsScreen)
-        await wait_for(lambda: not screen._loading, timeout=5.0)
+        await wait_for(lambda: not screen._loading, timeout=15.0)
         await pilot.pause()
         # Un seul rendu, l'historique complet : pas de défilement pendant le chargement.
         assert renders == [LOG_TAIL]

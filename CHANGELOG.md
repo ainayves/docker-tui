@@ -13,9 +13,12 @@ versionnage [SemVer](https://semver.org/lang/fr/).
   ligne nouvelle (~0,2 s) pour clore le chargement.
 - Liste : après un redimensionnement ou la fin d'un message plein écran, le
   rafraîchissement suivant repeignait tout l'écran, même sans changement.
-- Ces deux courses faisaient échouer la CI par intermittence (macOS 3.13,
-  Ubuntu 3.12) ; elles sont désormais couvertes par des tests qui ne
-  dépendent plus de la vitesse de la machine.
+- CI : deux tests échouaient par intermittence. Sur Ubuntu, la course du
+  repeint ci-dessus. Sur macOS, le test d'ouverture des logs atteignait le
+  plafond de chargement (1,5 s), son faux flux lent durant plus longtemps
+  là-bas (`sleep(0.001)` y prend 4 à 5 ms) : le test relève désormais ce
+  plafond, qui n'est pas son objet. Les deux correctifs ci-dessus ont aussi
+  leurs tests, sans dépendance à la vitesse de la machine.
 
 ## [0.2.0] — 2026-12-09
 
