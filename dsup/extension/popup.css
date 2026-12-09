@@ -1,0 +1,143 @@
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #1d2127;
+  --muted: #6b7280;
+  --line: #d6dae0;
+  --accent: #1f9d55;
+  --accent-fg: #ffffff;
+  --danger: #c0392b;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1e23;
+    --fg: #e6e8eb;
+    --muted: #9aa1ab;
+    --line: #353a42;
+    --accent: #2fb86a;
+    --danger: #ff6b5b;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  width: 320px;
+  padding: 14px 16px 12px;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  flex: 1;
+}
+
+.bridge {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.bridge.ok::before { content: "● "; color: var(--accent); }
+.bridge.ko::before { content: "● "; color: var(--danger); }
+
+form { display: grid; gap: 10px; }
+
+label { display: grid; gap: 4px; }
+
+label > span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.row { display: flex; gap: 8px; }
+.grow { flex: 1; }
+.port { width: 72px; }
+
+input {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: transparent;
+}
+
+button {
+  margin-top: 2px;
+  padding: 9px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled { opacity: 0.55; cursor: default; }
+button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+
+.error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+  white-space: pre-line;
+}
+
+.error code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11.5px;
+}
+
+.recent {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 2px;
+}
+
+/* `display: grid` l'emporterait sur l'attribut hidden. */
+.recent[hidden] { display: none; }
+
+.recent button {
+  width: 100%;
+  margin: 0;
+  padding: 5px 8px;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-weight: 400;
+  font-size: 12px;
+}
+
+.recent button:hover { background: color-mix(in srgb, var(--line) 50%, transparent); }
+
+footer {
+  margin-top: 12px;
+  font-size: 11px;
+  color: var(--muted);
+}

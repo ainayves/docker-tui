@@ -7,6 +7,14 @@ versionnage [SemVer](https://semver.org/lang/fr/).
 
 ### Ajouté
 
+- Mode navigateur : `dsup --install-web` installe une extension Chrome dont le
+  bouton demande hôte, utilisateur et mot de passe SSH, puis ouvre dsup dans
+  un onglet. dsup y tourne dans Alpine, sur Linux compilé en WebAssembly
+  ([unkernel](https://github.com/pithings/unkernel)) ; le réseau passe par
+  `dsup.bridge`, un hôte de messagerie native que Chrome lance avec l'onglet,
+  sans port ouvert ni proxy tiers. Le mot de passe est donné à ssh par
+  `SSH_ASKPASS`, sans jamais toucher le disque. Téléchargements épinglés par
+  version et SHA-256. `dsup --uninstall-web` retire le tout.
 - Copie des logs, au clavier ou à la souris. Au clavier, `v` ouvre une
   sélection de lignes, `j`/`k`/`g`/`G` l'étendent, `a` prend tout le tampon,
   `y` copie : les lignes arrivent entières, ni tronquées à la largeur de

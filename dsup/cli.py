@@ -25,7 +25,7 @@ import os
 import sys
 from collections.abc import Callable, Sequence
 
-from dsup import __version__, tunnel
+from dsup import __version__, tunnel, web
 from dsup.app import DsupApp
 from dsup.docker import DaemonUnreachable, DockerError, DockerGateway, connect
 from dsup.tunnel import Target, TunnelError
@@ -83,6 +83,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="ferme le tunnel de la cible et quitte",
     )
+    web_mode = parser.add_mutually_exclusive_group()
+    web_mode.add_argument(
+        "--install-web",
+        action="store_true",
+        help=(
+            "installe le mode navigateur : Linux dans un onglet (unkernel), "
+            "l'extension Chrome et son pont réseau — puis quitte"
+        ),
+    )
+    web_mode.add_argument(
+        "--uninstall-web",
+        action="store_true",
+        help="retire le mode navigateur de cette machine, puis quitte",
+    )
     parser.add_argument(
         "--version", action="version", version=f"dsup {__version__}"
     )
@@ -108,6 +122,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.refresh <= 0:
         parser.error("--refresh attend un nombre de secondes strictement positif")
+
+    if args.install_web:
+        return _install_web()
+    if args.uninstall_web:
+        return _uninstall_web()
 
     try:
         target = _resolve_target(args.target)
@@ -168,6 +187,41 @@ def main(argv: Sequence[str] | None = None) -> int:
     except DockerError as err:
         return _fail(str(err), err.hint or "")
     return app.return_code or 0
+
+
+def _install_web() -> int:
+    print("dsup : installation du mode navigateur")
+    try:
+        report = web.install()
+    except web.WebInstallError as err:
+        return _fail(str(err), err.hint)
+    navigateurs = ", ".join(report.browsers)
+    print(
+        f"""
+  unkernel {web.UNKERNEL_VERSION} · Alpine {web.ALPINE_VERSION} · pont réseau pour {navigateurs}
+  extension : {report.extension}
+
+Dernière étape, une seule fois, dans Chrome :
+  1. ouvrez chrome://extensions
+  2. activez « Mode développeur » (en haut à droite)
+  3. « Charger l'extension non empaquetée » → {report.extension}
+  4. épinglez dsup (icône puzzle de la barre d'outils) : le bouton est prêt.
+
+Après une mise à jour de dsup : relancez dsup --install-web, puis le bouton ⟳
+de dsup dans chrome://extensions."""
+    )
+    return 0
+
+
+def _uninstall_web() -> int:
+    removed = web.uninstall()
+    if not removed:
+        print("dsup : le mode navigateur n'était pas installé")
+        return 0
+    for path in removed:
+        print(f"supprimé : {path}")
+    print("Retirez aussi l'extension dsup dans chrome://extensions.")
+    return 0
 
 
 def _reconnecting_factory(

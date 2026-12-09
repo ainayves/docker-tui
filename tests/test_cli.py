@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from conftest import FakeGateway
 
-from dsup import __version__
+from dsup import __version__, web
 from dsup.cli import build_parser, main
 from dsup.docker import DaemonUnreachable
 from dsup.tunnel import TunnelError
@@ -285,3 +285,53 @@ def test_reconnexion_impossible_leve_une_erreur_docker(
         capture["factory"]()
     assert "lien perdu" in str(exc.value)
     assert exc.value.hint == "vérifiez le réseau"
+
+
+# ------------------------------------------------------------------- mode navigateur
+
+
+def test_install_web_sans_interface_ni_tunnel(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """--install-web installe puis quitte : ni tunnel, ni interface."""
+    capture = _sans_interface(monkeypatch)
+    rapport = web.InstallReport(extension=tmp_path / "ext", browsers=["Chrome"], downloaded=True)
+    monkeypatch.setattr("dsup.cli.web.install", lambda: rapport)
+
+    assert main(["--install-web"]) == 0
+    sortie = capsys.readouterr().out
+    assert str(tmp_path / "ext") in sortie
+    assert "chrome://extensions" in sortie
+    assert capture["tunnels"] == []
+    assert "run" not in capture
+
+
+def test_install_web_en_echec(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def echoue() -> web.InstallReport:
+        raise web.WebInstallError("empreinte inattendue", hint="rien n'a été installé")
+
+    monkeypatch.setattr("dsup.cli.web.install", echoue)
+    assert main(["--install-web"]) == 1
+    erreur = capsys.readouterr().err
+    assert "empreinte inattendue" in erreur
+    assert "rien n'a été installé" in erreur
+
+
+def test_uninstall_web(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.setattr("dsup.cli.web.uninstall", lambda: [tmp_path / "web"])
+    assert main(["--uninstall-web"]) == 0
+    assert "supprimé" in capsys.readouterr().out
+
+    monkeypatch.setattr("dsup.cli.web.uninstall", lambda: [])
+    assert main(["--uninstall-web"]) == 0
+    assert "n'était pas installé" in capsys.readouterr().out
+
+
+def test_install_et_uninstall_web_exclusifs() -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--install-web", "--uninstall-web"])
+    assert exc_info.value.code == 2

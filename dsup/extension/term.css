@@ -1,0 +1,133 @@
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #1d2127;
+  --muted: #6b7280;
+  --line: #d6dae0;
+  --accent: #1f9d55;
+  --danger: #c0392b;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1e23;
+    --fg: #e6e8eb;
+    --muted: #9aa1ab;
+    --line: #353a42;
+    --accent: #2fb86a;
+    --danger: #ff6b5b;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+#bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+#title {
+  font-weight: 600;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+#status {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+#status.ko { color: var(--danger); }
+
+/* La marge est portée par #term, et xterm s'ouvre dans #screen, sans marge.
+   FitAddon lit la hauteur du parent de .xterm telle quelle : une marge sur ce
+   parent ferait déborder la dernière ligne (la barre de dsup), et une marge
+   sur .xterm serait peinte en noir par son viewport. */
+#term {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 6px 4px 4px 10px;
+}
+
+#screen,
+#screen .xterm { height: 100%; }
+
+/* xterm.css peint le viewport en noir ; il dépasse sous la dernière ligne
+   quand la hauteur n'est pas un multiple exact d'une ligne. */
+#screen .xterm .xterm-viewport { background-color: transparent; }
+
+dialog {
+  width: min(520px, 90vw);
+  padding: 18px 20px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+
+dialog p {
+  margin: 0 0 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+}
+
+dialog input {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+dialog input[hidden] { display: none; }
+
+dialog menu {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+}
+
+dialog button {
+  padding: 7px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Annuler à gauche à l'écran, mais second dans le DOM (voir term.html). */
+dialog button#ask-cancel { order: -1; }
+
+dialog button#ask-ok {
+  border-color: transparent;
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}

@@ -63,6 +63,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Syntaxe de l'extension Chrome
+        # Aucun test ne charge ces modules : une faute de frappe n'y serait
+        # vue qu'à l'ouverture de l'onglet, chez l'utilisateur.
+        run: |
+          for f in dsup/extension/*.js; do
+            node --input-type=module --check < "$f" || { echo "::error file=$f::syntaxe"; exit 1; }
+          done
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -82,6 +90,9 @@ jobs:
         run: |
           python -m zipfile -l dist/*.whl
           python -m zipfile -l dist/*.whl | grep -q 'dsup/py.typed'
+          # Sans ses fichiers non-Python, --install-web n'aurait rien à copier.
+          python -m zipfile -l dist/*.whl | grep -q 'dsup/extension/manifest.json'
+          python -m zipfile -l dist/*.whl | grep -q 'dsup/extension/icons/128.png'
           if python -m zipfile -l dist/*.whl | grep -qE '^tests/'; then
             echo "::error::tests/ ne doit pas être empaqueté"
             exit 1

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>dsup</title>
+  <link rel="icon" href="icons/32.png">
+  <link rel="stylesheet" href="vendor/xterm/xterm.css">
+  <link rel="stylesheet" href="term.css">
+</head>
+<body>
+  <header id="bar">
+    <img src="icons/32.png" alt="" width="16" height="16">
+    <span id="title">dsup</span>
+    <span id="status" role="status">démarrage…</span>
+  </header>
+  <main id="term"><div id="screen"></div></main>
+
+  <dialog id="ask">
+    <form method="dialog">
+      <p id="ask-text"></p>
+      <input id="ask-input" autocomplete="off" spellcheck="false">
+      <menu>
+        <!-- Valider d'abord : Entrée dans le champ déclenche le premier bouton. -->
+        <button id="ask-ok" value="ok" type="submit">Valider</button>
+        <button id="ask-cancel" value="cancel" type="submit">Annuler</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <script type="module" src="term.js"></script>
+</body>
+</html>

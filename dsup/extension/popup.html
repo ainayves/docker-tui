@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>dsup</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/32.png" alt="" width="20" height="20">
+    <h1>dsup</h1>
+    <span id="bridge" class="bridge" title="État du pont réseau installé par dsup">…</span>
+  </header>
+
+  <form id="form" autocomplete="on">
+    <label>
+      <span>Hôte</span>
+      <input id="host" name="host" required placeholder="prod.exemple.fr ou 10.0.0.4"
+             autocomplete="off" spellcheck="false" autofocus>
+    </label>
+    <div class="row">
+      <label class="grow">
+        <span>Utilisateur</span>
+        <input id="user" name="user" required placeholder="root" autocomplete="username"
+               spellcheck="false">
+      </label>
+      <label class="port">
+        <span>Port</span>
+        <input id="port" name="port" inputmode="numeric" placeholder="22" pattern="[0-9]{1,5}">
+      </label>
+    </div>
+    <label>
+      <span>Mot de passe SSH</span>
+      <input id="password" name="password" type="password" autocomplete="current-password"
+             placeholder="demandé au besoin s'il est vide">
+    </label>
+    <button id="open" type="submit">Ouvrir dsup</button>
+    <p id="error" class="error" role="alert" hidden></p>
+  </form>
+
+  <ul id="recent" class="recent" hidden></ul>
+
+  <footer>
+    Le mot de passe ne quitte pas votre navigateur : il est donné à ssh, dans le
+    Linux de l'onglet, et jamais enregistré.
+  </footer>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

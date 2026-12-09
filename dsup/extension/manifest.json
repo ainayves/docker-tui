@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "dsup",
+  "short_name": "dsup",
+  "description": "Vos conteneurs Docker distants dans un onglet : hôte, utilisateur, mot de passe SSH, et dsup s'ouvre.",
+  "version": "0.0.0",
+  "minimum_chrome_version": "137",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3nXrwNGECr3AQjWQ9AXbpPPpyRNdFpKPH9SYWhcr4yGEum5P9HIez6EmyTZ6U+lEOhkbZ+1g4BaC6QffGtbmDHDYsNtyNxUKuZWMHhgRz1NqRFwkSaAgtiz4FWTMcRuLuFsxMa0kTdu1PnBG5yWAq0TaxmARscRnTppTVKXtzRfCrKbxf0AABDTVKJQ0dG7B8s/BxIlMzqYgfydvXa37E5mREwEq0cYulVDtR/3SQKVf1Rv4jiKjhnIiEbcL//OlmngV/qcH5QRnxZuvPOvvj9QJ82eVT17RpJPGV3wFxZ2xV4FYic7Pq52y3iLp9KklcU8QUSsFcF3Znxx8486bdwIDAQAB",
+  "action": {
+    "default_title": "dsup : ouvrir un serveur Docker",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "permissions": ["nativeMessaging", "storage", "unlimitedStorage"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

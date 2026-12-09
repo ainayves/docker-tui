@@ -49,6 +49,9 @@ j/k nav  ↵ logs  / filtre  s stop  r rest.  x kill  d rm  ? aide     ● 5 ◌
   with nothing new to learn.
 - **Survives a broken link.** An unreachable daemon degrades the screen and
   retries on its own instead of crashing.
+- **Also in a browser tab.** A Chrome extension puts a button in the toolbar:
+  host, user, SSH password, and `dsup` opens in a tab — the same screen,
+  running in Linux compiled to WebAssembly, inside the page.
 - **No configuration.** No server, no login, no config file. Colors are mid
   ANSI tones and no background is painted, so `dsup` inherits your terminal
   theme, light or dark.
@@ -179,6 +182,52 @@ dsup prod-eu-1 --remote-socket /run/user/1000/docker.sock
 > which is equivalent to root on that server. `~/.dsup/` is created with `0700`
 > permissions for that reason. This is also why an SSH tunnel is the minimum
 > acceptable exposure, and why port 2375 should never be open.
+
+### In the browser (Chrome extension)
+
+For developers who would rather click than type a command, `dsup` also runs in
+a Chrome tab. The toolbar button asks for a host, a user and an SSH password,
+and opens the usual `dsup` screen — keys, mouse and colors included.
+
+```sh
+dsup --install-web
+```
+
+Then, once, in Chrome: open `chrome://extensions`, turn on *Developer mode*,
+*Load unpacked* → `~/.dsup/web/extension`, and pin `dsup` from the puzzle-piece
+menu. After upgrading `dsup`, run `dsup --install-web` again and press the
+reload arrow on the extension. `dsup --uninstall-web` removes it all.
+
+What happens behind the button:
+
+```
+Chrome tab ── unkernel (Linux in WebAssembly, Alpine) ── python3 -m dsup user@host
+                     │  guest TCP
+                     ▼
+            dsup.bridge (native messaging) ── ssh ──▶ your server
+```
+
+- **The terminal is real Linux.** [unkernel](https://github.com/pithings/unkernel)
+  boots Alpine inside the page; the first launch installs Python, Textual,
+  docker-py and OpenSSH from Alpine's packages (once — they are kept in the
+  browser's storage), then runs the very `dsup` installed on your machine.
+- **The network goes through `dsup` itself.** A browser cannot open TCP
+  sockets, so Chrome starts `dsup.bridge` — a native-messaging host registered
+  by `--install-web` — for as long as the tab is open. Nothing listens on a
+  port, no daemon outlives the tab, no third-party proxy sees the traffic, and
+  only the `dsup` extension may start it.
+- **The password stays in the browser.** It is handed to `ssh` through
+  `SSH_ASKPASS`, answered by the page itself, never written to disk and never
+  sent anywhere but the SSH session, which is encrypted end to end from the
+  tab to the server. A refused password or an unknown host key is asked in the
+  page.
+- **`localhost` means your machine.** A host of `localhost` reaches your
+  computer's loopback (a Vagrant box, colima, an SSH container on
+  `127.0.0.1:2222`), not the Linux inside the tab.
+- Everything downloaded by `--install-web` — unkernel, its Alpine image,
+  xterm.js — is pinned by version and SHA-256 in `dsup/web.py`; a mismatch is
+  refused. Chrome 137 or newer (WebAssembly JSPI) is required; Edge, Brave,
+  Chromium, Vivaldi and Arc receive the native-messaging manifest too.
 
 ## Keyboard shortcuts
 
