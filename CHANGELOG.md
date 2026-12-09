@@ -5,6 +5,8 @@ versionnage [SemVer](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+## [0.2.1] — 2026-12-09
+
 ### Corrigé
 
 - Ouverture du détail : un lecteur de logs calé un instant (machine chargée,
@@ -148,7 +150,8 @@ Première version publiée.
 - Les reconnexions automatiques passent en `BatchMode`, donc aucune invite SSH
   ne peut surgir pendant que l'interface occupe le terminal.
 
-[Non publié]: https://github.com/ainayves/docker-tui/compare/v0.2.0...HEAD
+[Non publié]: https://github.com/ainayves/docker-tui/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/ainayves/docker-tui/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ainayves/docker-tui/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/ainayves/docker-tui/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/ainayves/docker-tui/releases/tag/v0.1.0
