@@ -5,13 +5,76 @@
 [![Python](https://img.shields.io/pypi/pyversions/dsup)](https://pypi.org/project/dsup/)
 [![License](https://img.shields.io/pypi/l/dsup)](LICENSE)
 
-Watching a Docker host scatters the essentials across three commands: `docker
-ps` in a loop, `docker stats` that takes over your terminal, `docker logs -f`
-in yet another tab. `dsup` brings all of it into a single terminal screen —
-states, CPU, memory, ports, uptime, live logs, actions — with one command, no
-server, no login, no configuration.
+**Your Docker containers on one screen: state, CPU, memory, ports, live logs
+and actions. In your terminal or in a Chrome tab, on your machine or on any
+server you can SSH into, with nothing installed on that server.**
 
-**And it reaches remote hosts over plain SSH, installing nothing on them.**
+![dsup in a Chrome tab, following the live logs of a container on a remote server](https://raw.githubusercontent.com/ainayves/docker-tui/master/docs/browser.png)
+
+*`dsup` in a Chrome tab, following a container's logs on a remote server (host
+address masked). The same screen runs in any terminal.*
+
+## Try it
+
+```sh
+pipx install dsup
+dsup                     # Docker on this machine
+dsup admin@my-server     # Docker on any host you can SSH into
+```
+
+That is the whole setup: no server, no agent, no account, no config file.
+Arrows to move, `↵` to open a container, `Esc` to quit.
+
+No `pipx` yet? `brew install pipx` on macOS or `sudo apt install pipx` on
+Debian and Ubuntu, then `pipx ensurepath`. `uv tool install dsup` works too.
+Python 3.10+, Linux or macOS. To run it in Chrome instead, see
+[In the browser](#in-the-browser).
+
+> The interface is in French, as the screenshot shows; only this documentation
+> is in English. Everything is keyboard-driven, so the labels rarely get in the
+> way, but you should know before installing.
+
+## Why dsup
+
+Watching a Docker host usually takes three commands: `docker ps` in a loop,
+`docker stats` holding one terminal, `docker logs -f` in another. `dsup` puts
+all of it on one screen, with the actions (start, restart, stop, kill, remove)
+a keystroke away.
+
+On a remote host, compare what each approach needs on the server:
+
+| | Needs on the server |
+|---|---|
+| **dsup** | an SSH account |
+| `DOCKER_HOST=ssh://…` | an SSH account and the `docker` CLI |
+| a web dashboard | its own container, and a port to reach it |
+
+What you get:
+
+- **Nothing installed on the server.** Not an agent, not a daemon, not even the
+  `docker` CLI.
+- **One password, then silence.** The tunnel opens before the interface takes
+  over the terminal, so SSH can ask for a password, and it survives `dsup`, so
+  the next launches start instantly.
+- **Everything on one screen**: state, CPU, memory, ports, uptime, health,
+  restart policy.
+- **Live logs** with follow mode, in-buffer search, wrapping, and copy by
+  keyboard or mouse.
+- **Actions where you already are.** The destructive ones ask for
+  confirmation, and they all live on `ctrl`, so typing a filter can never
+  restart or remove a container.
+- **Details on demand.** `↵` opens the selected container: id, creation,
+  restart policy, health, ports, CPU and memory above its live logs. The list
+  itself streams nothing, so moving through it stays instant, even in the
+  browser.
+- **Survives a broken link.** An unreachable daemon degrades the screen and
+  retries on its own instead of crashing.
+- **Also in a Chrome tab**, running in real Linux compiled to WebAssembly,
+  inside the page.
+- **Fits your terminal.** Colors are mid ANSI tones and no background is
+  painted, so `dsup` inherits your theme, light or dark.
+
+## In the terminal
 
 ```
 dsup · local                                            maj. 2 s · 7 conteneurs
@@ -27,36 +90,6 @@ dsup · local                                            maj. 2 s · 7 conteneur
 ~
 ↑↓ nav  ↵ détail  a-z filtre  ^S stop  ^R rest.  ^K kill  ^D rm  ? aide  ● 5 ◌ 1 ✖ 1
 ```
-
-> The interface itself is currently in French, as shown above. Only the
-> documentation is in English. Everything is keyboard-driven, so the labels
-> rarely get in the way — but you should know before installing.
-
-## Key features
-
-- **Remote hosts over SSH, with nothing installed on them.** Not an agent, not
-  a daemon, not even the `docker` CLI. An SSH account is the only requirement.
-- **One authentication, then silence.** The tunnel opens before the interface
-  takes over the terminal, so SSH can ask for a password — and it survives
-  `dsup`, so the next launches start instantly.
-- **One screen for everything** — state, CPU, memory, ports, uptime, health,
-  restart policy, live logs.
-- **Live logs** with follow mode, in-buffer search, and wrapping, on the
-  selected container.
-- **Actions where you already are** — start, restart, stop, kill, remove. The
-  destructive ones ask for confirmation; the safe ones do not.
-- **Details on demand.** `↵` opens the selected container: id, creation,
-  restart policy, health, ports, CPU and memory above its live logs. The list
-  itself streams nothing, so moving through it stays instant, even in the
-  browser.
-- **Survives a broken link.** An unreachable daemon degrades the screen and
-  retries on its own instead of crashing.
-- **Also in a browser tab.** A Chrome extension puts a button in the toolbar:
-  host, user, SSH password, and `dsup` opens in a tab — the same screen,
-  running in Linux compiled to WebAssembly, inside the page.
-- **No configuration.** No server, no login, no config file. Colors are mid
-  ANSI tones and no background is painted, so `dsup` inherits your terminal
-  theme, light or dark.
 
 ## Use cases
 
@@ -105,13 +138,26 @@ other side of the planet.
 ## Installation
 
 ```sh
-pipx install dsup
-# or
-uv tool install dsup
+pipx install dsup            # latest release
+pipx install dsup==0.2.1     # a given version: two equals signs
+pipx upgrade dsup            # update
 ```
+
+`uv tool install dsup` and `uv tool upgrade dsup` do the same. Both install
+`dsup` in its own environment and put the command in `~/.local/bin`.
 
 Python 3.10+. Linux and macOS. Windows is not supported: the SSH tunnel relies
 on a local Unix socket, which does not exist there.
+
+### If something goes wrong
+
+| You see | What to do |
+|---|---|
+| `Invalid requirement: 'dsup=0.2.1'` | pip pins a version with two equals signs: `dsup==0.2.1`. |
+| `pipx: command not found` | Install pipx (`brew install pipx` or `sudo apt install pipx`), run `pipx ensurepath`, then open a new terminal. |
+| pip warns that a scripts folder *is not on PATH* | Add that folder to your PATH: `fish_add_path <folder>` in fish, or `export PATH="<folder>:$PATH"` in `~/.zshrc` or `~/.bashrc`. |
+| pipx says *File exists at ~/.local/bin/dsup* and leaves it in place | Another `dsup` already owns that name, often a development install. `pipx install --force dsup` takes it over. |
+| `dsup --version` shows an older version | Several `dsup` are on your PATH and the first one wins. `type -a dsup` lists them. Remove a leftover pip install with the `python3` next to it: `<folder>/python3 -m pip uninstall dsup`. |
 
 ## Usage
 
@@ -185,28 +231,61 @@ dsup prod-eu-1 --remote-socket /run/user/1000/docker.sock
 > permissions for that reason. This is also why an SSH tunnel is the minimum
 > acceptable exposure, and why port 2375 should never be open.
 
-### In the browser (Chrome extension)
+## In the browser
 
-For developers who would rather click than type a command, `dsup` also runs in
-a Chrome tab. The toolbar button asks for a host, a user and an SSH password,
+For people who would rather click than type a command, `dsup` also runs in a
+Chrome tab. The toolbar button asks for a host, a user and an SSH password,
 and opens the usual `dsup` screen — keys, mouse and colors included.
 
+### Setup, once
+
+1. Install the browser mode:
+
+   ```sh
+   dsup --install-web
+   ```
+
+2. In Chrome, open `chrome://extensions`, turn on **Developer mode** (top
+   right), click **Load unpacked** and pick `~/.dsup/web/extension`. The folder
+   is hidden: in the macOS file dialog, `⌘⇧G` lets you type its path.
+3. Pin **dsup** from the puzzle-piece menu of the toolbar.
+4. Click the button, enter the host, the user and the password: `dsup` opens in
+   a new tab.
+
+The extension is loaded from your disk rather than from the Chrome Web Store,
+which is why Developer mode is needed. Chrome 137 or newer is required (for
+WebAssembly JSPI); Edge, Brave, Chromium, Vivaldi and Arc receive the bridge's
+registration too. `dsup --uninstall-web` removes it all.
+
+### Updates
+
+`pipx upgrade dsup`, then open a new tab: nothing else. `pip` cannot run code
+at install time, but each time the popup or a tab opens, Chrome starts
+`dsup.bridge`, which first brings the extension in line with the installed
+`dsup` — only the files that changed are rewritten. Only a new unkernel
+version, which has to be downloaded, asks for `dsup --install-web` again; the
+tab says so.
+
+### Which dsup the browser runs
+
+`dsup --install-web` records the Python of the `dsup` you ran it with. Chrome
+starts the bridge with that Python, and the tab runs that installation's
+`dsup`. Updates reach the browser from that installation, and only from it.
+
+So if you have more than one — a pipx install and a development venv, for
+example — run `--install-web` with the one you want in the browser:
+
 ```sh
-dsup --install-web
+~/.local/bin/dsup --install-web     # the pipx install
+cat ~/.dsup/web/dsup-bridge         # its exec line names the Python in use
 ```
 
-Then, once, in Chrome: open `chrome://extensions`, turn on *Developer mode*,
-*Load unpacked* → `~/.dsup/web/extension`, and pin `dsup` from the puzzle-piece
-menu. `dsup --uninstall-web` removes it all.
+Mind an activated venv: it puts its own `dsup` first on your PATH, so a plain
+`dsup --install-web` run inside it points the browser at the venv. After a
+switch, Chrome needs nothing: the extension stays in the same folder, and the
+next tab runs the installation you chose.
 
-Upgrades need nothing more: `pip` cannot run code at install time, but Chrome
-starts `dsup.bridge` with the Python `dsup` is installed in, each time the
-popup or a tab opens, and the bridge first brings the extension in line with
-the installed `dsup` — only the files that changed are rewritten. The next tab
-runs the new version. Only a new unkernel version, which has to be downloaded,
-asks for `dsup --install-web` again; the tab says so.
-
-What happens behind the button:
+### How it works
 
 ```
 Chrome tab ── unkernel (Linux in WebAssembly, Alpine) ── python3 -m dsup user@host
@@ -234,8 +313,7 @@ Chrome tab ── unkernel (Linux in WebAssembly, Alpine) ── python3 -m dsup
   `127.0.0.1:2222`), not the Linux inside the tab.
 - Everything downloaded by `--install-web` — unkernel, its Alpine image,
   xterm.js — is pinned by version and SHA-256 in `dsup/web.py`; a mismatch is
-  refused. Chrome 137 or newer (WebAssembly JSPI) is required; Edge, Brave,
-  Chromium, Vivaldi and Arc receive the native-messaging manifest too.
+  refused.
 
 ## Keyboard shortcuts
 
@@ -342,6 +420,16 @@ mypy; without it, `python -m pytest` answers `No module named pytest`.
 tools that expect them, but `pyproject.toml` remains the source of truth: all
 three are kept in sync by hand.
 
+With the venv activated, `dsup` is the development one, ahead of any pipx
+install. Outside it, reach the development one as `./venv/bin/dsup`.
+
+### Trying your changes in the browser
+
+`./venv/bin/dsup --install-web` points the browser at your working copy: with
+the editable install, every new tab runs your current code.
+`~/.local/bin/dsup --install-web` brings it back to the released version. See
+[Which dsup the browser runs](#which-dsup-the-browser-runs).
+
 ### Verifying
 
 ```sh
@@ -380,6 +468,11 @@ The tag triggers `release.yml`, which replays mypy and the tests, builds,
 publishes to PyPI, then creates a GitHub Release with the notes taken from the
 changelog. For a consequence-free rehearsal, run the same workflow manually and
 pick `testpypi` — the only dry run available before the first real upload.
+
+The README is also the PyPI page, frozen at release time: a README change
+reaches PyPI with the next version only. Images are therefore linked by
+absolute `raw.githubusercontent.com` URL, since PyPI cannot resolve a
+relative path into the repository.
 
 ## License
 
