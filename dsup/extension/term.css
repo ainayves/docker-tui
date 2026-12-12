@@ -27,6 +27,9 @@ html, body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
+  /* Un glisser latéral au trackpad ne doit jamais faire « page précédente » :
+     la session (Linux de l'onglet, connexion SSH) serait perdue. */
+  overscroll-behavior: none;
 }
 
 body {

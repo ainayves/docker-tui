@@ -1,4 +1,5 @@
-"""Panneau de logs : tampon circulaire borné, suivi, recherche, wrap, sélection."""
+"""Panneau de logs : tampon circulaire borné, suivi, recherche, wrap, sélection,
+défilement horizontal."""
 
 from __future__ import annotations
 
@@ -6,12 +7,15 @@ import re
 import threading
 from bisect import bisect_left
 from collections import deque
-from typing import NamedTuple
+from typing import NamedTuple, TypeVar
 
 from rich.style import Style
-from textual import events
+from textual import events, on
+from textual.color import Color
+from textual.filter import LineFilter
 from textual.geometry import Region
 from textual.message import Message
+from textual.reactive import var
 from textual.strip import Strip
 from textual.timer import Timer
 from textual.widget import Widget
@@ -24,7 +28,14 @@ LEVEL_WARN = 1
 LEVEL_ERROR = 2
 
 WHEEL_ROWS = 3
+WHEEL_COLUMNS = 4
+# ←/→ : colonnes par appui. La molette en fait moins, ses crans arrivant en
+# rafale (trackpad).
+COLUMN_STEP = 8
 DRAG_SCROLL_S = 0.05
+# Lignes rendues gardées en mémoire, en écrans : de quoi remonter et
+# redescendre sans rien reconstruire.
+STRIP_CACHE_SCREENS = 4
 
 _TS_PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}:\d{2})\S*)\s")
 _WARN_RE = re.compile(r"(?i)\bwarn(ing)?\b")
@@ -44,6 +55,9 @@ class LogLine(NamedTuple):
     level: int
 
 
+_Key = TypeVar("_Key")
+
+
 class _Row(NamedTuple):
     """Tout ce dont dépend une ligne de l'écran ; None pour une ligne « ~ ».
 
@@ -58,9 +72,11 @@ class _Row(NamedTuple):
     pad: bool
     is_cursor: bool
     query: str
+    shift: int  # décalage horizontal (sans wrap), en colonnes
 
 
-_Frame = tuple[list[tuple[int, int, int]], int, tuple[int, int, int, int] | None]
+# Lignes visuelles, décalage vertical, sélection, décalage horizontal.
+_Frame = tuple[list[tuple[int, int, int]], int, tuple[int, int, int, int] | None, int]
 
 
 def _classify(text: str) -> int:
@@ -134,10 +150,16 @@ class LogView(Widget):
     L'affichage est figé tant qu'elle dure.
 
     Le rendu ne repeint que les lignes dont la clé (`_Row`) change, et garde
-    les lignes déjà rendues : défiler d'une ligne n'en construit qu'une, et de
-    nouveaux logs n'en repeignent aucune quand la vue est remontée. Dans
-    l'onglet du navigateur, où Python tourne sur un processeur émulé, c'est la
-    différence entre une vue qui suit le clavier et une qui traîne.
+    les lignes déjà rendues, stylées comprises : défiler d'une ligne n'en
+    construit qu'une, et de nouveaux logs n'en repeignent aucune quand la vue
+    est remontée. Le repeint lui-même est regroupé : une rafale de touches ou
+    de crans de molette n'en coûte qu'un. Dans l'onglet du navigateur, où
+    Python tourne sur un processeur émulé, c'est la différence entre une vue
+    qui suit le clavier et une qui traîne.
+
+    Sans wrap, les lignes plus larges que l'écran se lisent en décalant la
+    vue vers la droite (`scroll_x_by`) ; en wrap, tout tient et le décalage
+    est ignoré.
     """
 
     DEFAULT_CSS = "LogView { width: 1fr; height: 1fr; }"
@@ -156,12 +178,25 @@ class LogView(Widget):
     class Changed(Message):
         """Suivi ou sélection modifiés à la souris : les barres sont à revoir."""
 
+    painted_column: var[int] = var(0)
+    """Première colonne de la dernière image : les barres la suivent par
+    `watch`, appelé pendant le repeint. Un message `Changed` arriverait un
+    tour plus tard, et chaque cran de molette latérale coûterait deux images."""
+
+    class _Repaint(Message, bubble=False):
+        """Repeint demandé, traité après les événements déjà en file.
+
+        Un message plutôt que `call_later` : celui-ci enveloppe chaque rappel
+        dans un `partial` neuf, dont Textual relit la signature à chaque fois.
+        """
+
     def __init__(self) -> None:
         super().__init__()
         self._buffer: LogBuffer | None = None
         self.follow = True
         self.wrap = False
         self._offset = 0
+        self._hoffset = 0
         self._query = ""
         self._matches: list[int] = []
         self._match_pos = -1
@@ -169,6 +204,7 @@ class LogView(Widget):
         self._first = 0
         self._lines: tuple[LogLine, ...] = ()
         self._vrows: list[tuple[int, int, int]] = []
+        self._longest = 0
         self._anchor: Position | None = None
         self._cursor: Position = (0, 0)
         self._linewise = True
@@ -179,8 +215,13 @@ class LogView(Widget):
         self._drag_dir = 0
         self._drag_timer: Timer | None = None
         self._painted: list[_Row | None] | None = None
+        self._repaint_pending = False
+        # Lignes prêtes pour l'écran (filtres de l'application appliqués), et
+        # lignes entières d'où se découpent les lignes décalées. Valables pour
+        # une largeur et des filtres donnés (`_strips_for`).
         self._strips: dict[_Row | None, Strip] = {}
-        self._strips_width = 0
+        self._wholes: dict[_Row, Strip] = {}
+        self._strips_for: tuple[int, tuple[LineFilter, ...], Color] | None = None
 
     # ------------------------------------------------------------- API écran
 
@@ -193,6 +234,7 @@ class LogView(Widget):
         self.follow = True
         self.wrap = False
         self._offset = 0
+        self._hoffset = 0
         self._query = ""
         self._matches = []
         self._match_pos = -1
@@ -239,7 +281,34 @@ class LogView(Widget):
 
     def toggle_wrap(self) -> None:
         self.wrap = not self.wrap
+        self._hoffset = 0
         self._repaint()
+
+    @property
+    def column(self) -> int:
+        """Première colonne affichée : 0 sans décalage, et toujours en wrap."""
+        return self._shift(self._rows())
+
+    def scroll_x_by(self, delta: int) -> None:
+        self.scroll_x_to(self.column + delta)
+
+    def scroll_x_to(self, column: int) -> None:
+        """Décale la vue vers la droite, au plus jusqu'à la fin de la plus
+        longue ligne du tampon ; sans effet en wrap, où tout tient."""
+        if self.wrap:
+            return
+        self._rows()
+        self._hoffset = max(0, min(column, self._max_shift()))
+        self._repaint()
+
+    def scroll_x_end(self) -> None:
+        """Montre la fin de la plus longue des lignes à l'écran."""
+        rows, offset, _, _ = self._frame()
+        visible = rows[offset : offset + max(1, self.size.height)]
+        longest = max(
+            (len(_display(self._lines[index])) for index, _, _ in visible), default=0
+        )
+        self.scroll_x_to(longest - max(1, self.size.width))
 
     @property
     def match_count(self) -> int:
@@ -431,12 +500,30 @@ class LogView(Widget):
         self.post_message(self.Changed())
 
     def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
-        self.scroll_by(-WHEEL_ROWS)
+        # Shift + molette : défilement horizontal, pour les souris qui n'ont
+        # pas de molette latérale.
+        if event.shift:
+            self.scroll_x_by(-WHEEL_COLUMNS)
+        else:
+            self.scroll_by(-WHEEL_ROWS)
         event.stop()
         self.post_message(self.Changed())
 
     def on_mouse_scroll_down(self, event: events.MouseScrollDown) -> None:
-        self.scroll_by(WHEEL_ROWS)
+        if event.shift:
+            self.scroll_x_by(WHEEL_COLUMNS)
+        else:
+            self.scroll_by(WHEEL_ROWS)
+        event.stop()
+        self.post_message(self.Changed())
+
+    def on_mouse_scroll_left(self, event: events.MouseScrollLeft) -> None:
+        self.scroll_x_by(-WHEEL_COLUMNS)
+        event.stop()
+        self.post_message(self.Changed())
+
+    def on_mouse_scroll_right(self, event: events.MouseScrollRight) -> None:
+        self.scroll_x_by(WHEEL_COLUMNS)
         event.stop()
         self.post_message(self.Changed())
 
@@ -470,16 +557,16 @@ class LogView(Widget):
 
     def _position_at(self, x: int, y: int) -> Position | None:
         """Caractère sous la souris ; au-delà du texte, la fin de la ligne."""
-        rows = self._rows()
+        rows, offset, _, shift = self._frame()
         if not rows:
             return None
-        index = self._current_offset(rows) + y
+        index = offset + y
         if index >= len(rows):
             last = len(self._lines) - 1
             return self._first + last, len(_display(self._lines[last]))
         line_index, start, _ = rows[max(0, index)]
         length = len(_display(self._lines[line_index]))
-        return self._first + line_index, min(start + max(0, x), length)
+        return self._first + line_index, min(start + shift + max(0, x), length)
 
     # ---------------------------------------------------------------- rendu
 
@@ -488,10 +575,10 @@ class LogView(Widget):
 
     def _frame(self) -> _Frame:
         rows = self._rows()
-        return rows, self._current_offset(rows), self._selection_span()
+        return rows, self._current_offset(rows), self._selection_span(), self._shift(rows)
 
     def _row_key(self, y: int, frame: _Frame) -> _Row | None:
-        rows, offset, span = frame
+        rows, offset, span, shift = frame
         index = offset + y
         if index >= len(rows):
             return None
@@ -513,48 +600,129 @@ class LogView(Widget):
             and self._linewise
             and self._first + line_index == self._cursor[0]
         )
-        return _Row(self._first + line_index, start, end, selected, pad, is_cursor, self._query)
+        return _Row(
+            self._first + line_index, start, end, selected, pad, is_cursor, self._query, shift
+        )
 
     def _repaint(self) -> None:
+        """Demande un repeint pour le prochain tour de la file de la vue.
+
+        Une rafale (touche maintenue, molette, trackpad) n'en coûte qu'un :
+        l'état change aussitôt, à chaque événement, mais les lignes ne sont
+        comparées qu'une fois, après le dernier.
+        """
+        if not self._repaint_pending:
+            self._repaint_pending = self.post_message(self._Repaint())
+
+    @on(_Repaint)
+    def _repaint_changed(self) -> None:
         """Repeint les seules lignes dont la clé a changé depuis le dernier rendu."""
+        self._repaint_pending = False
         frame = self._frame()
         keys = [self._row_key(y, frame) for y in range(self.size.height)]
         before, self._painted = self._painted, keys
+        self.painted_column = frame[3]
         if before is None or len(before) != len(keys):
             self.refresh()
             return
-        width = self.size.width
-        changed = [
-            Region(0, y, width, 1)
-            for y, (old, new) in enumerate(zip(before, keys))
-            if old != new
-        ]
-        if changed:
-            self.refresh(*changed)
+        changed = [y for y, (old, new) in enumerate(zip(before, keys)) if old != new]
+        if changed and len(changed) == len(keys):
+            self.refresh()  # défilement : tout a bougé, une seule région
+        elif changed:
+            width = self.size.width
+            self.refresh(*(Region(0, y, width, 1) for y in changed))
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        """Lignes de l'écran, reprises du cache par clé plutôt que restylées.
+
+        Défiler d'une ligne change toutes les lignes de l'écran, et Textual
+        les restylerait une à une (bordure, marges, opacité : ~50 µs la ligne
+        en natif, bien plus sous le processeur émulé du navigateur). Cette vue
+        n'a ni bordure, ni marge, ni transparence : sa ligne stylée est la
+        ligne rendue, aux filtres de l'application près. Le cache garde les
+        lignes filtrées : une ligne déjà vue ne coûte qu'une recherche.
+        """
+        if self.styles.gutter:
+            return super().render_lines(crop)  # bordure ou marge : chemin de Textual
+        width = max(1, self.size.width)
+        filters = tuple(self.get_line_filters())
+        _, background = self.background_colors
+        if self._strips_for != (width, filters, background):
+            self._strips.clear()
+            self._wholes.clear()
+            self._strips_for = (width, filters, background)
+        frame = self._frame()
+        strips = [self._strip_for(self._row_key(y, frame), width) for y in crop.line_range]
+        x1, x2 = crop.column_span
+        if (x1, x2) != (0, width):
+            strips = [strip.crop(x1, x2) for strip in strips]
+        return strips
 
     def render_line(self, y: int) -> Strip:
-        width = max(1, self.size.width)
-        if width != self._strips_width:
-            self._strips.clear()
-            self._strips_width = width
-        key = self._row_key(y, self._frame())
-        strip = self._strips.get(key)
-        if strip is not None:
-            return strip
-        if key is None:
-            strip = strip_from([("~", theme.S_DIM)], width)
-        else:
-            strip = strip_from(
-                self._slice_pieces(
-                    key.line - self._first, key.start, key.end, key.selected, key.is_cursor
-                ),
-                width,
-                pad_style=theme.REVERSE if key.pad else None,
-            )
-        if len(self._strips) > 4 * max(1, self.size.height):
-            self._strips.clear()  # borne la mémoire ; l'écran courant se refait vite
-        self._strips[key] = strip
+        """Une ligne, sans filtres ni cache : pour Textual (vue avec marges)
+        et les tests. L'écran passe par render_lines."""
+        return self._build_strip(self._row_key(y, self._frame()), max(1, self.size.width))
+
+    def _strip_for(self, key: _Row | None, width: int) -> Strip:
+        """Ligne filtrée pour une clé, construite au besoin. Le cache garde les
+        plus récemment vues : défiler d'avant en arrière ne reconstruit rien."""
+        strip = self._strips.pop(key, None)
+        if strip is None:
+            if key is not None and key.shift:
+                strip = self._shifted(key, width)
+            else:
+                strip = self._filtered(self._build_strip(key, width))
+            self._make_room(self._strips)
+        self._strips[key] = strip  # en dernier : la plus récente
         return strip
+
+    def _shifted(self, key: _Row, width: int) -> Strip:
+        """Ligne décalée vers la droite : découpée dans la ligne entière, déjà
+        filtrée. Défiler de côté change toutes les lignes de l'écran ; les
+        reconstruire et les refiltrer à chaque cran doublait le coût d'une
+        image, quand un découpage ne coûte presque rien."""
+        pad_style = theme.REVERSE if key.pad else None
+        whole_key = key._replace(shift=0)
+        whole = self._wholes.pop(whole_key, None)
+        if whole is None:
+            pieces = self._slice_pieces(
+                key.line - self._first, key.start, key.end, key.selected, key.is_cursor
+            )
+            # Suivie d'une largeur d'écran de blanc : le découpage tombe juste
+            # tant que le décalage ne dépasse pas la fin de la ligne.
+            whole = self._filtered(strip_from(pieces, key.end + width, pad_style=pad_style))
+            self._make_room(self._wholes)
+        self._wholes[whole_key] = whole
+        strip = whole.crop(key.shift, key.shift + width)
+        if strip.cell_length < width:
+            # Ligne plus courte que le décalage : du blanc, comme strip_from le
+            # complète, et que les filtres (couleurs) laisseraient tel quel.
+            strip = strip.extend_cell_length(width, pad_style or Style())
+        return strip
+
+    def _filtered(self, strip: Strip) -> Strip:
+        assert self._strips_for is not None
+        _, filters, background = self._strips_for
+        for line_filter in filters:
+            strip = strip.apply_filter(line_filter, background)
+        return strip
+
+    def _make_room(self, cache: dict[_Key, Strip]) -> None:
+        budget = STRIP_CACHE_SCREENS * max(16, self.size.height)
+        while len(cache) >= budget:
+            del cache[next(iter(cache))]  # la plus ancienne
+
+    def _build_strip(self, key: _Row | None, width: int) -> Strip:
+        if key is None:
+            return strip_from([("~", theme.S_DIM)], width)
+        start = min(key.start + key.shift, key.end)
+        return strip_from(
+            self._slice_pieces(
+                key.line - self._first, start, key.end, key.selected, key.is_cursor
+            ),
+            width,
+            pad_style=theme.REVERSE if key.pad else None,
+        )
 
     def _current_offset(self, rows: list[tuple[int, int, int]]) -> int:
         max_offset = self._max_offset(rows)
@@ -562,6 +730,16 @@ class LogView(Widget):
 
     def _max_offset(self, rows: list[tuple[int, int, int]]) -> int:
         return max(0, len(rows) - max(1, self.size.height))
+
+    def _shift(self, rows: list[tuple[int, int, int]]) -> int:
+        """Décalage horizontal effectif : nul en wrap, borné par la plus
+        longue ligne (le tampon tourne, elle peut avoir été évincée)."""
+        if self.wrap or not rows:
+            return 0
+        return min(self._hoffset, self._max_shift())
+
+    def _max_shift(self) -> int:
+        return max(0, self._longest - max(1, self.size.width))
 
     def _rows(self) -> list[tuple[int, int, int]]:
         buffer = self._buffer
@@ -580,8 +758,11 @@ class LogView(Widget):
                 self._offset = max(0, self._offset - gone)
             self._first = first
             vrows: list[tuple[int, int, int]] = []
+            longest = 0
             for i, line in enumerate(self._lines):
                 length = len(_display(line))
+                if length > longest:
+                    longest = length
                 if not self.wrap or length <= width:
                     vrows.append((i, 0, max(length, 1)))
                 else:
@@ -590,6 +771,7 @@ class LogView(Widget):
                         vrows.append((i, start, min(start + width, length)))
                         start += width
             self._vrows = vrows
+            self._longest = longest
         return self._vrows
 
     def _slice_pieces(
@@ -656,6 +838,20 @@ class LogView(Widget):
         row = next((i for i, (li, _, _) in enumerate(rows) if li == line_index), 0)
         self.follow = False
         self._offset = max(0, min(row - height // 2, self._max_offset(rows)))
+        self._reveal_match(line_index)
+
+    def _reveal_match(self, line_index: int) -> None:
+        """Sans wrap, décale la vue pour que le premier résultat de la ligne
+        soit à l'écran, au quart de la largeur plutôt que collé au bord."""
+        if self.wrap or not self._query:
+            return
+        column = _display(self._lines[line_index]).lower().find(self._query.lower())
+        if column < 0:
+            return
+        width = max(1, self.size.width)
+        shift = self._shift(self._vrows)
+        if column < shift or column + len(self._query) > shift + width:
+            self._hoffset = max(0, min(column - width // 4, self._max_shift()))
 
     def _ensure_visible(self, line_index: int) -> None:
         """Défile au minimum pour que la ligne `line_index` soit à l'écran."""

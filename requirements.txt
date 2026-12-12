@@ -3,8 +3,9 @@
 #
 #   pip install -r requirements.txt
 
-# Framework TUI
-textual>=1.0
+# Framework TUI. >=6.0 : Widget.get_line_filters (rendu direct des logs) et
+# la molette horizontale (MouseScrollLeft/Right).
+textual>=6.0
 
 # Rich est tiré par textual, mais dsup l'importe directement
 # (rich.cells, rich.segment, rich.style) : on le déclare explicitement.

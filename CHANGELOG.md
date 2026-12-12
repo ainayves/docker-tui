@@ -5,6 +5,44 @@ versionnage [SemVer](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Ajouté
+
+- Logs : défilement horizontal. Sans wrap, `→`/`←` (ou `l`/`h`) décalent la
+  vue de huit colonnes, `$` montre la fin de la plus longue ligne à l'écran et
+  `0` ramène à la première colonne. Un glisser latéral au trackpad, ou
+  `Shift` + molette, fait de même dans l'onglet Chrome et dans les terminaux
+  qui transmettent ces gestes ; pas dans celui de VS Code. La barre du haut
+  affiche la première colonne visible (`col 41`), et une recherche décale la
+  vue jusqu'au résultat. En wrap, tout tient : le décalage est ignoré.
+- Onglet Chrome : xterm.js ne transmet à l'application ni le glisser latéral
+  ni la molette tenue avec Shift, et la verticale au plus un cran par
+  mouvement, en atténuant les petits. L'onglet traduit lui-même la molette et
+  le trackpad pour dsup (`extension/wheel.js`), dans les deux sens : le texte
+  suit le doigt, et un lancer rapide va aussi loin que le geste. Un glisser
+  latéral n'y déclenche plus « page précédente », qui perdait la session.
+- README : logo (`docs/logo.svg`, et `docs/logo.png` pour PyPI) et en-tête
+  centré, avec liens vers les sections.
+
+### Modifié
+
+- Logs : défilement vertical bien plus fluide. Défiler d'une ligne change
+  toutes les lignes de l'écran, que dsup reconstruisait en partie et que
+  Textual restylait toutes ; une ligne déjà vue ressort désormais telle
+  quelle du cache, et seule la nouvelle est construite. Une rafale de touches
+  ou de crans de molette (touche maintenue, trackpad) ne coûte plus qu'un
+  repeint et un calcul des barres. En natif, un pas de défilement passe de
+  ~4,3 ms à ~1,4 ms de calcul ; c'est dans l'onglet du navigateur, où Python
+  tourne sur un processeur émulé, que la différence se voit le plus.
+- Logs : défilement horizontal allégé. Décaler la vue change toutes les
+  lignes de l'écran : chacune est désormais découpée dans la ligne entière,
+  construite et mise aux couleurs du terminal une seule fois, au lieu d'être
+  reconstruite à chaque cran (~0,8 ms → ~0,3 ms par écran en natif). La
+  colonne affichée en haut suit le repeint de la vue : un cran de molette
+  latérale ne coûte plus qu'une image au lieu de deux.
+- Dépendance : `textual>=6.0` (au lieu de `>=1.0`), première version à offrir
+  `Widget.get_line_filters` et la molette horizontale. La suite de tests passe
+  sur la 6.0.0 comme sur la dernière.
+
 ## [0.2.1] — 2026-12-09
 
 ### Corrigé

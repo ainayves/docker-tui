@@ -13,6 +13,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tarfile
 import urllib.error
@@ -392,3 +393,118 @@ def test_l_onglet_importe_les_fichiers_installes() -> None:
     ):
         assert chemin in produits, chemin
         assert chemin in _extension("term.js") + _extension("term.html"), chemin
+
+
+# ------------------------------------------- glisser latéral dans l'onglet
+
+
+def _wheel(script: str) -> object:
+    """Exécute `script` sous node avec wheel.js importé ; rend son `result`."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node absent : wheel.js n'est pas exécuté")
+    module = Path(str(resources.files("dsup") / "extension" / "wheel.js")).as_uri()
+    code = (
+        "import { COLUMNS_PER_EVENT, ROWS_PER_EVENT, sgrWheel, sideSteps, upDownSteps }"
+        f" from {json.dumps(module)};\n"
+        f"const result = (() => {{ {script} }})();\n"
+        "process.stdout.write(JSON.stringify(result));\n"
+    )
+    done = subprocess.run(
+        [node, "--input-type=module", "-e", code],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return json.loads(done.stdout)
+
+
+def test_glisser_vertical_n_est_pas_lateral() -> None:
+    assert _wheel(
+        "return sideSteps({deltaX: 3, deltaY: -40, deltaMode: 0, shiftKey: false}, 8, 80, 0);"
+    ) is None
+
+
+def test_glisser_vertical_suit_le_doigt() -> None:
+    # Cellule de 16 px : un événement (3 lignes de dsup) tous les 48 px. Les
+    # petits mouvements s'additionnent au lieu d'être atténués, et un grand
+    # en envoie plusieurs d'un coup.
+    assert _wheel(
+        "return [5, 20, 30, -10, 400].reduce((acc, dy) => {"
+        " const r = upDownSteps({deltaY: dy, deltaMode: 0}, 16, 40, acc.rest);"
+        " acc.steps.push(r.steps); acc.rest = r.rest; return acc;"
+        "}, {steps: [], rest: 0});"
+    ) == {"steps": [0, 0, 1, 0, 8], "rest": 16}
+
+
+def test_molette_crantee_verticale() -> None:
+    # deltaMode 1 : en lignes ; 3 lignes font un événement. deltaMode 2 : en
+    # pages de 40 lignes.
+    assert _wheel(
+        "return [upDownSteps({deltaY: -3, deltaMode: 1}, 16, 40, 0),"
+        " upDownSteps({deltaY: 1, deltaMode: 2}, 16, 40, 0)];"
+    ) == [{"steps": -1, "rest": 0}, {"steps": 13, "rest": 16}]
+
+
+def test_glisser_lateral_un_evenement_toutes_les_quatre_cellules() -> None:
+    # Cellule de 8 px : un événement tous les 32 px, le reste est gardé.
+    assert _wheel(
+        "return [70, 30].reduce((acc, dx) => {"
+        " const r = sideSteps({deltaX: dx, deltaY: 2, deltaMode: 0, shiftKey: false},"
+        " 8, 80, acc.rest); acc.steps.push(r.steps); acc.rest = r.rest; return acc;"
+        "}, {steps: [], rest: 0});"
+    ) == {"steps": [2, 1], "rest": 4}
+
+
+def test_changement_de_sens_oublie_le_reste() -> None:
+    assert _wheel(
+        "return sideSteps({deltaX: -40, deltaY: 0, deltaMode: 0, shiftKey: false}, 8, 80, 30);"
+    ) == {"steps": -1, "rest": -8}
+
+
+def test_shift_molette_verticale_va_de_cote() -> None:
+    # Molette crantée (lignes) : 3 lignes = 3 cellules, pas encore un
+    # événement ; 4 lignes, si.
+    assert _wheel(
+        "const e = (dy) => ({deltaX: 0, deltaY: dy, deltaMode: 1, shiftKey: true});"
+        "return [sideSteps(e(3), 8, 80, 0), sideSteps(e(4), 8, 80, 0)];"
+    ) == [{"steps": 0, "rest": 24}, {"steps": 1, "rest": 0}]
+
+
+def test_lancer_tres_rapide_borne() -> None:
+    assert _wheel(
+        "return sideSteps({deltaX: 1e6, deltaY: 0, deltaMode: 0, shiftKey: false}, 8, 80, 0);"
+    ) == {"steps": 32, "rest": 0}
+
+
+def test_sequences_sgr_lues_par_textual_comme_molette() -> None:
+    """Ce que l'onglet envoie, relu par l'analyseur de Textual lui-même."""
+    from textual import events
+    from textual._xterm_parser import XTermParser
+
+    sequences = _wheel(
+        'return [sgrWheel("x", 2, 10, 5), sgrWheel("x", -1, 1, 1),'
+        ' sgrWheel("y", 1, 1, 1), sgrWheel("y", -1, 1, 1)];'
+    )
+    assert isinstance(sequences, list)
+    parser = XTermParser()
+    lus = [event for sequence in sequences for event in parser.feed(sequence)]
+    assert [type(event) for event in lus] == [
+        events.MouseScrollRight,
+        events.MouseScrollRight,
+        events.MouseScrollLeft,
+        events.MouseScrollDown,
+        events.MouseScrollUp,
+    ]
+    premier = lus[0]
+    assert isinstance(premier, events.MouseScrollRight)
+    assert (premier.x, premier.y) == (9, 4)  # SGR compte à partir de 1, Textual de 0
+
+
+def test_meme_pas_des_deux_cotes() -> None:
+    """Un événement par COLUMNS_PER_EVENT cellules de glisser (ROWS_PER_EVENT
+    en vertical), et dsup décale d'autant : le texte suit le doigt."""
+    from dsup.widgets.log_view import WHEEL_COLUMNS, WHEEL_ROWS
+
+    assert _wheel("return [COLUMNS_PER_EVENT, ROWS_PER_EVENT];") == [WHEEL_COLUMNS, WHEEL_ROWS]

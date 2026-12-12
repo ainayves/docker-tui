@@ -16,6 +16,7 @@ import { Terminal } from "./vendor/xterm/xterm.mjs";
 import { FitAddon } from "./vendor/xterm/addon-fit.mjs";
 import { WebglAddon } from "./vendor/xterm/addon-webgl.mjs";
 import { NativeBridge } from "./bridge.js";
+import { installWheel } from "./wheel.js";
 
 // Paquets Alpine de l'invité : tout ce dont dsup a besoin, précompilé pour
 // aarch64. Rien ne passe par pip, donc rien ne se compile dans l'émulateur.
@@ -83,6 +84,11 @@ term.onData((data) => {
   else onIdleKey?.(data);
 });
 term.onResize(({ cols, rows }) => current?.resize(cols, rows));
+
+// Molette et trackpad : wheel.js les envoie lui-même à dsup, dans les deux
+// sens et au rythme du doigt (xterm.js ne transmet que la verticale, au plus
+// un événement par mouvement).
+installWheel(term, () => current);
 
 function say(text) {
   term.write(`\x1b[2m${text.replaceAll("\n", "\r\n")}\x1b[0m\r\n`);

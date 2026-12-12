@@ -35,7 +35,9 @@ classifiers = [
     "Topic :: System :: Systems Administration",
 ]
 dependencies = [
-    "textual>=1.0",
+    # >=6.0 : Widget.get_line_filters (rendu direct des logs) et la molette
+    # horizontale (MouseScrollLeft/Right).
+    "textual>=6.0",
     # L'extra [ssh] (paramiko) reste requis alors même que dsup passe par un
     # tunnel : docker/transport/sshconn.py importe paramiko au niveau module,
     # et sans lui SSHHTTPAdapter n'est jamais défini — un DOCKER_HOST=ssh://

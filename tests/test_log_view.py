@@ -327,3 +327,191 @@ async def test_page_fait_defiler_d_un_ecran() -> None:
         await pilot.pause()
         assert view.render_line(9).text.strip() == "l90"  # 9 lignes plus haut
         assert view.follow is False
+
+
+async def test_rafale_de_defilements_un_seul_repeint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Touche maintenue ou trackpad : l'état suit chaque événement, mais les
+    lignes ne sont comparées et repeintes qu'une fois pour toute la rafale."""
+    buffer = LogBuffer()
+    buffer.feed(lignes(*(f"l{i}" for i in range(100))))
+    app = _Banc(buffer)
+    async with app.run_test(size=(40, 11)) as pilot:  # vue de 10 lignes
+        view = app.query_one(LogView)
+        await pilot.pause()
+        appels = _espionne(view, monkeypatch)
+        for _ in range(7):
+            view.scroll_by(-1)
+        assert not view.follow and view.render_line(9).text.strip() == "l92"
+        assert appels == []  # rien de repeint pendant la rafale
+        await pilot.pause()
+        assert appels == [()]  # puis un seul repeint, complet
+
+
+async def test_rendu_direct_identique_a_celui_de_textual() -> None:
+    """render_lines saute la mise en forme de Textual : elle ne doit rien
+    changer, y compris aux résultats surlignés, à la sélection et aux
+    horodatages grisés."""
+    from textual.geometry import Region
+    from textual.widget import Widget
+
+    buffer = LogBuffer()
+    buffer.feed(
+        lignes(
+            *(
+                f"2026-08-07T10:41:{i % 60:02d}.000000000Z GET /api {i} WARN error"
+                for i in range(30)
+            )
+        )
+    )
+    app = _Banc(buffer)
+    async with app.run_test(size=(50, 12)) as pilot:
+        view = app.query_one(LogView)
+        view.set_search("api")
+        view.start_selection()
+        view.move_cursor(-2)
+        view.scroll_x_by(3)
+        await pilot.pause()
+        for crop in (Region(0, 0, 50, 11), Region(5, 2, 20, 4)):
+            nous = [list(strip) for strip in view.render_lines(crop)]
+            textual = [list(strip) for strip in Widget.render_lines(view, crop)]
+            assert nous == textual
+
+
+async def test_rendu_decale_identique_a_celui_de_textual() -> None:
+    """Décalée, une ligne est découpée dans la ligne entière déjà filtrée :
+    même résultat que la ligne reconstruite, y compris pour les lignes plus
+    courtes que le décalage et la sélection qui déborde en fin de ligne."""
+    from textual.geometry import Region
+    from textual.widget import Widget
+
+    buffer = LogBuffer()
+    buffer.feed(
+        lignes(
+            *(
+                ("court" if i % 3 == 0 else f"{i} WARN " + "api xyz " * 12)
+                for i in range(30)
+            )
+        )
+    )
+    app = _Banc(buffer)
+    async with app.run_test(size=(40, 12)) as pilot:
+        view = app.query_one(LogView)
+        view.set_search("api")
+        view.start_selection()
+        view.move_cursor(-4)
+        for delta in (3, 9, 40):
+            view.scroll_x_by(delta)
+            await pilot.pause()
+            assert view.column > 0
+            for crop in (Region(0, 0, 40, 11), Region(5, 2, 20, 4)):
+                nous = [list(strip.simplify()) for strip in view.render_lines(crop)]
+                textual = [
+                    list(strip.simplify()) for strip in Widget.render_lines(view, crop)
+                ]
+                assert nous == textual
+
+
+# --------------------------------------------------------- horizontal
+
+
+def _longues(n: int = 5) -> bytes:
+    return lignes(*(f"{i}" + "abcdefghij" * 6 for i in range(n)))  # 61 colonnes
+
+
+async def test_defilement_horizontal_borne_par_la_plus_longue_ligne() -> None:
+    buffer = LogBuffer()
+    buffer.feed(_longues() + lignes("court"))
+    app = _Banc(buffer)
+    async with app.run_test(size=(20, 10)) as pilot:
+        view = app.query_one(LogView)
+        assert view.column == 0
+        view.scroll_x_by(8)
+        await pilot.pause()
+        assert view.column == 8
+        assert view.render_line(0).text == "hijabcdefghijabcdefg"
+        assert view.render_line(5).text.strip() == ""  # « court » est à gauche
+        view.scroll_x_by(500)
+        assert view.column == 61 - 20  # la fin de la plus longue, au bord droit
+        assert view.render_line(0).text.endswith("hij")
+        view.scroll_x_by(-500)
+        assert view.column == 0
+
+
+async def test_wrap_ignore_et_remet_le_decalage_horizontal() -> None:
+    buffer = LogBuffer()
+    buffer.feed(_longues())
+    app = _Banc(buffer)
+    async with app.run_test(size=(20, 10)):
+        view = app.query_one(LogView)
+        view.scroll_x_by(10)
+        view.toggle_wrap()
+        assert view.column == 0
+        view.scroll_x_by(10)  # en wrap, tout tient : sans effet
+        assert view.column == 0
+        view.toggle_wrap()
+        assert view.column == 0
+
+
+async def test_fin_de_ligne_vise_la_plus_longue_a_l_ecran() -> None:
+    buffer = LogBuffer()
+    buffer.feed(lignes("x" * 100, *(f"l{i}" + "y" * 40 for i in range(20))))
+    app = _Banc(buffer)
+    async with app.run_test(size=(20, 6)):  # la ligne de 100 est hors de l'écran
+        view = app.query_one(LogView)
+        view.scroll_x_end()
+        assert view.column == 43 - 20
+        view.scroll_x_to(0)
+        assert view.column == 0
+
+
+async def test_molette_horizontale_et_shift_molette() -> None:
+    buffer = LogBuffer()
+    buffer.feed(_longues())
+    app = _Banc(buffer)
+    async with app.run_test(size=(20, 10)) as pilot:
+        view = app.query_one(LogView)
+        app.screen._forward_event(
+            events.MouseScrollRight(None, 1, 1, 0, 0, 0, False, False, False, 1, 1)
+        )
+        await pilot.pause()
+        assert view.column == 4
+        app.screen._forward_event(  # shift + molette vers le bas : à droite
+            events.MouseScrollDown(None, 1, 1, 0, 0, 0, True, False, False, 1, 1)
+        )
+        await pilot.pause()
+        assert view.column == 8 and view.follow
+        app.screen._forward_event(
+            events.MouseScrollLeft(None, 1, 1, 0, 0, 0, False, False, False, 1, 1)
+        )
+        await pilot.pause()
+        assert view.column == 4
+
+
+async def test_glisser_tient_compte_du_decalage_horizontal() -> None:
+    buffer = LogBuffer()
+    buffer.feed(lignes("0123456789" * 5))
+    app = _Banc(buffer)
+    async with app.run_test(size=(20, 10)) as pilot:
+        view = app.query_one(LogView)
+        view.scroll_x_by(20)
+        await pilot.pause()
+        await pilot.mouse_down(LogView, offset=(2, 0))
+        await pilot.hover(LogView, offset=(5, 0))
+        await pilot.mouse_up(LogView, offset=(5, 0))
+        assert app.copies == [("2345", 1)]  # colonnes 22 à 25 de la ligne
+
+
+async def test_recherche_decale_vers_un_resultat_hors_ecran() -> None:
+    buffer = LogBuffer()
+    buffer.feed(lignes("debut " + "." * 60 + " cible", "cible tout de suite"))
+    app = _Banc(buffer)
+    async with app.run_test(size=(30, 10)) as pilot:
+        view = app.query_one(LogView)
+        view.set_search("cible")  # premier résultat : colonnes 67 à 71
+        await pilot.pause()
+        assert 0 < view.column <= 67 and 72 <= view.column + 30
+        assert "cible" in view.render_line(0).text
+        view.next_match(1)  # le second, en colonne 0 : retour à gauche
+        assert view.column == 0

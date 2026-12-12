@@ -25,7 +25,7 @@ from dsup.docker import (
 from dsup.stats import StatsReading
 from dsup.widgets.container_table import ContainerTable
 from dsup.widgets.detail_card import DetailCard
-from dsup.widgets.log_view import LogView
+from dsup.widgets.log_view import COLUMN_STEP, LogView
 from dsup.widgets.status_bar import BottomBar, TopBar
 
 
@@ -547,6 +547,51 @@ async def test_touches_de_page_dans_la_liste_et_les_logs() -> None:
         assert view.render_line(bottom).text.strip() == f"l{199 - view.page}"
         await pilot.press("end")
         assert view.render_line(bottom).text.strip() == "l199"
+
+
+async def test_fleches_laterales_decalent_les_logs() -> None:
+    gateway = FakeGateway(containers=fleet())
+    gateway.log_lines["1" * 64] = [
+        b"2026-08-07T10:41:51.000000000Z " + b"0123456789" * 20 + b"\n",
+        b"2026-08-07T10:41:52.000000000Z court\n",
+    ]
+    app = build_app(gateway)
+    async with app.run_test(size=(80, 24)) as pilot:
+        screen = await _ecran_logs(pilot, app, 2)
+        view = screen.query_one(LogView)
+        top = screen.query_one(TopBar)
+        assert "col" not in top.render_line(0).text
+        await pilot.press("right", "right", "l")
+        assert view.column == 3 * COLUMN_STEP
+        assert f"col {3 * COLUMN_STEP + 1}" in top.render_line(0).text
+        await pilot.press("left", "h")
+        assert view.column == COLUMN_STEP
+        await pilot.press("$")
+        assert view.column == 9 + 200 - 80  # « hh:mm:ss » + texte, moins l'écran
+        await pilot.press("0")
+        assert view.column == 0
+        assert "col" not in top.render_line(0).text
+        await pilot.press("w", "right")  # en wrap, tout tient : sans effet
+        assert view.column == 0
+
+
+async def test_colonne_en_haut_suit_le_repeint_de_la_vue() -> None:
+    """La molette passe par la vue, pas par l'écran : « col N » suit son
+    repeint (painted_column), sans attendre un message de plus, qui coûterait
+    une deuxième image à chaque cran."""
+    gateway = FakeGateway(containers=fleet())
+    gateway.log_lines["1" * 64] = [
+        b"2026-08-07T10:41:51.000000000Z " + b"0123456789" * 20 + b"\n",
+    ]
+    app = build_app(gateway)
+    async with app.run_test(size=(80, 24)) as pilot:
+        screen = await _ecran_logs(pilot, app, 1)
+        view = screen.query_one(LogView)
+        top = screen.query_one(TopBar)
+        view.scroll_x_by(5)  # ni touche ni message Changed
+        await pilot.pause()
+        assert view.painted_column == 5
+        assert "col 6" in top.render_line(0).text
 
 
 async def test_ecran_detail_reutilise_et_remis_a_zero() -> None:

@@ -18,9 +18,10 @@ from dataclasses import replace
 from typing import Literal, cast
 
 from rich.cells import cell_len
-from textual import events
+from textual import events, on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.message import Message
 from textual.screen import Screen
 from textual.timer import Timer
 
@@ -39,7 +40,7 @@ from dsup.stats import ContainerStats, StatsCollector
 from dsup.widgets import Piece
 from dsup.widgets.container_table import ContainerTable, message_placeholder
 from dsup.widgets.detail_card import DetailCard
-from dsup.widgets.log_view import LogBuffer, LogView
+from dsup.widgets.log_view import COLUMN_STEP, LogBuffer, LogView
 from dsup.widgets.status_bar import BottomBar, TopBar
 
 RETRY_DELAY_S = 5.0
@@ -97,7 +98,7 @@ _HELP_KEYS: list[tuple[str, str]] = [
 ]
 _DOWN_KEYS: list[tuple[str, str]] = [("^L", "réessayer"), ("Esc", "quitter")]
 _LOGS_KEYS: list[tuple[str, str]] = [
-    ("↑↓ PgUp", "défiler"),
+    ("↑↓←→ PgUp", "défiler"),
     ("/", "chercher"),
     ("f", "suivi"),
     ("w", "wrap"),
@@ -717,6 +718,11 @@ class MainScreen(Screen[None]):
         self._update_bottom()
 
 
+class _BarsDue(Message, bubble=False):
+    """Barres à recomposer, après les événements déjà en file (voir
+    LogView._Repaint pour le choix d'un message plutôt que call_later)."""
+
+
 class LogsScreen(Screen[None]):
     """Sous-écran détail : fiche du conteneur, puis ses logs (suivi temps réel,
     recherche, wrap, copie).
@@ -743,6 +749,7 @@ class LogsScreen(Screen[None]):
         self._quiet_polls = 0
         self._shown_version = 0
         self._shown_at = 0.0
+        self._bars_pending = False
 
     def show_container(self, info: ContainerInfo) -> None:
         """Prépare une nouvelle ouverture (l'écran est réutilisé, voir open_detail)."""
@@ -762,6 +769,8 @@ class LogsScreen(Screen[None]):
     def on_mount(self) -> None:
         self.set_interval(LOG_POLL_S, self._poll_lines)
         self.set_interval(1.0, self.refresh_bars)
+        # « col N » suit le repeint de la vue, dans la même image.
+        self.watch(self.query_one(LogView), "painted_column", self.refresh_bars, init=False)
 
     def on_screen_resume(self) -> None:
         """Chaque ouverture : tampon neuf, vue remise à zéro, nouveau flux."""
@@ -861,6 +870,8 @@ class LogsScreen(Screen[None]):
             (f"· {current.image}", theme.S_GREY),
         ]
         top_right: list[Piece] = []
+        if view.column:
+            top_right.append((f"col {view.column + 1} · ", theme.S_FAINT))
         if self._note is not None:
             top_right.append((f"{self._note} · ", theme.S_FAINT))
         elif self._loading:
@@ -901,6 +912,17 @@ class LogsScreen(Screen[None]):
             keys.insert(2, ("n/N", "suivant/préc."))
         bar.show_keys(keys, right=right)
 
+    def _refresh_bars_soon(self) -> None:
+        """refresh_bars au prochain tour de la file de l'écran : une rafale de
+        touches ou de crans de molette ne recompose les barres qu'une fois."""
+        if not self._bars_pending:
+            self._bars_pending = self.post_message(_BarsDue())
+
+    @on(_BarsDue)
+    def _refresh_bars_now(self) -> None:
+        self._bars_pending = False
+        self.refresh_bars()
+
     def on_key(self, event: events.Key) -> None:
         view = self.query_one(LogView)
         char = event.character
@@ -909,7 +931,7 @@ class LogsScreen(Screen[None]):
             self._end_flash()
         if view.selecting:
             self._handle_select_key(view, key, char)
-            self.refresh_bars()
+            self._refresh_bars_soon()
             event.stop()
             return
         if self._mode == "search":
@@ -932,6 +954,14 @@ class LogsScreen(Screen[None]):
             view.scroll_by(1)
         elif char == "k" or key == "up":
             view.scroll_by(-1)
+        elif char == "l" or key == "right":
+            view.scroll_x_by(COLUMN_STEP)
+        elif char == "h" or key == "left":
+            view.scroll_x_by(-COLUMN_STEP)
+        elif char == "0":
+            view.scroll_x_to(0)
+        elif char == "$":
+            view.scroll_x_end()
         elif key == "pagedown":
             view.scroll_by(view.page)
         elif key == "pageup":
@@ -958,7 +988,7 @@ class LogsScreen(Screen[None]):
         else:
             return
         event.stop()
-        self.refresh_bars()
+        self._refresh_bars_soon()
 
     # ------------------------------------------------------------- sélection
 
@@ -968,6 +998,10 @@ class LogsScreen(Screen[None]):
             view.move_cursor(1)
         elif char == "k" or key == "up":
             view.move_cursor(-1)
+        elif char == "l" or key == "right":
+            view.scroll_x_by(COLUMN_STEP)
+        elif char == "h" or key == "left":
+            view.scroll_x_by(-COLUMN_STEP)
         elif key == "pagedown":
             view.move_cursor(view.page)
         elif key == "pageup":
@@ -994,7 +1028,7 @@ class LogsScreen(Screen[None]):
         if self._flash_active and self.query_one(LogView).selecting:
             self._end_flash()
         else:
-            self.refresh_bars()
+            self._refresh_bars_soon()
 
     def _start_copy(self, text: str, lines: int, *, whole_lines: bool) -> None:
         self.run_worker(

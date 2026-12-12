@@ -1,18 +1,43 @@
-# dsup
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ainayves/docker-tui/master/docs/logo.png" alt="dsup logo: a list of three containers, two running and one failed, above the word dsup" width="240">
+</p>
 
-[![CI](https://github.com/ainayves/docker-tui/actions/workflows/ci.yml/badge.svg)](https://github.com/ainayves/docker-tui/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/dsup)](https://pypi.org/project/dsup/)
-[![Python](https://img.shields.io/pypi/pyversions/dsup)](https://pypi.org/project/dsup/)
-[![License](https://img.shields.io/pypi/l/dsup)](LICENSE)
+<h1 align="center">dsup</h1>
 
-**Your Docker containers on one screen: state, CPU, memory, ports, live logs
-and actions. In your terminal or in a Chrome tab, on your machine or on any
-server you can SSH into, with nothing installed on that server.**
+<p align="center">
+  <strong>Your Docker containers on one screen.</strong>
+</p>
+
+<p align="center">
+  State, CPU, memory, ports, live logs and actions, in your terminal or in a Chrome tab.<br>
+  On your machine or on any server you can SSH into, with nothing installed on that server.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ainayves/docker-tui/actions/workflows/ci.yml"><img src="https://github.com/ainayves/docker-tui/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://pypi.org/project/dsup/"><img src="https://img.shields.io/pypi/v/dsup" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/dsup/"><img src="https://img.shields.io/pypi/dm/dsup" alt="PyPI downloads"></a>
+  <a href="https://pypi.org/project/dsup/"><img src="https://img.shields.io/pypi/pyversions/dsup" alt="Python versions"></a>
+  <a href="https://github.com/ainayves/docker-tui/blob/master/LICENSE"><img src="https://img.shields.io/pypi/l/dsup" alt="License"></a>
+</p>
+
+<p align="center">
+  <a href="#try-it">Try it</a> ·
+  <a href="#why-dsup">Why dsup</a> ·
+  <a href="#use-cases">Use cases</a> ·
+  <a href="#in-the-browser">In the browser</a> ·
+  <a href="#keyboard-shortcuts">Keyboard shortcuts</a> ·
+  <a href="#development">Development</a>
+</p>
+
+<br>
 
 ![dsup in a Chrome tab, following the live logs of a container on a remote server](https://raw.githubusercontent.com/ainayves/docker-tui/master/docs/browser.png)
 
-*`dsup` in a Chrome tab, following a container's logs on a remote server (host
-address masked). The same screen runs in any terminal.*
+<p align="center">
+  <em><code>dsup</code> in a Chrome tab, following a container's logs on a remote server
+  (host address masked). The same screen runs in any terminal.</em>
+</p>
 
 ## Try it
 
@@ -58,8 +83,8 @@ What you get:
   the next launches start instantly.
 - **Everything on one screen**: state, CPU, memory, ports, uptime, health,
   restart policy.
-- **Live logs** with follow mode, in-buffer search, wrapping, and copy by
-  keyboard or mouse.
+- **Live logs** with follow mode, in-buffer search, wrapping or sideways
+  scrolling, and copy by keyboard or mouse.
 - **Actions where you already are.** The destructive ones ask for
   confirmation, and they all live on `ctrl`, so typing a filter can never
   restart or remove a container.
@@ -320,16 +345,16 @@ Chrome tab ── unkernel (Linux in WebAssembly, Alpine) ── python3 -m dsup
 | Key | Main screen | | Key | Detail screen |
 |---|---|---|---|---|
 | `↓` / `↑` | next / previous row | | `↓` / `↑` | scroll (or `j`/`k`) |
-| `PgDn` / `PgUp` | one screen down / up | | `PgDn` / `PgUp` | one screen down / up |
-| `Home` / `End` | top / bottom of list | | `g` / `G` | top / bottom, G resumes follow (or `Home`/`End`) |
-| `a`–`z`, `0`–`9`, `-` `_` `.` | filter as you type · `⌫` erases · `Esc` clears | | `/` | search the buffer |
-| `↵` | details and logs of the selected container | | `n` / `N` | next / previous match |
-| `ctrl+u` | start — `↵` confirms | | `f` | toggle live follow |
-| `ctrl+r` | restart — `↵` confirms | | `w` | toggle line wrapping |
-| `ctrl+s` | stop — `↵` confirms | | `v` | select lines to copy |
-| `ctrl+k` | kill — `↵` confirms | | `↵` / `q` | back |
-| `ctrl+d` | rm — `↵` confirms | | | |
-| `ctrl+l` | refresh / retry now | | | |
+| `PgDn` / `PgUp` | one screen down / up | | `→` / `←` | scroll sideways, 8 columns (or `l`/`h`) |
+| `Home` / `End` | top / bottom of list | | `$` / `0` | end of the longest line on screen / first column |
+| `a`–`z`, `0`–`9`, `-` `_` `.` | filter as you type · `⌫` erases · `Esc` clears | | `PgDn` / `PgUp` | one screen down / up |
+| `↵` | details and logs of the selected container | | `g` / `G` | top / bottom, G resumes follow (or `Home`/`End`) |
+| `ctrl+u` | start — `↵` confirms | | `/` | search the buffer |
+| `ctrl+r` | restart — `↵` confirms | | `n` / `N` | next / previous match |
+| `ctrl+s` | stop — `↵` confirms | | `f` | toggle live follow |
+| `ctrl+k` | kill — `↵` confirms | | `w` | toggle line wrapping |
+| `ctrl+d` | rm — `↵` confirms | | `v` | select lines to copy |
+| `ctrl+l` | refresh / retry now | | `↵` / `q` | back |
 | `?` | show secondary keys | | | |
 | `Esc` | quit (once the filter is empty) · `ctrl+c` anytime | | | |
 
@@ -342,6 +367,11 @@ container.
 
 The detail screen opens on the newest lines, the last 500 already loaded;
 `PgUp` (`fn`+`↑` on a Mac) walks back through them a screen at a time.
+
+Without wrapping, a line wider than the screen is cut at its edge: `→` reveals
+the rest, eight columns at a time, and the top bar shows the first visible
+column (`col 41`). A search scrolls sideways too, to bring the match on screen.
+With wrapping on (`w`), every line fits and sideways scrolling does nothing.
 
 Every action shows an inverted red banner first: `↵` confirms, any other key
 cancels — and does nothing else, so a `ctrl` key hit by accident, followed by
@@ -359,7 +389,11 @@ was on.
 
 With the mouse, drag across the logs to select text, down to the character; it
 is copied as soon as you release the button. Dragging past the top or bottom
-edge keeps scrolling, and the wheel scrolls the logs.
+edge keeps scrolling, and the wheel or a two-finger swipe scrolls the logs up
+and down. A sideways swipe, or `Shift` + wheel, scrolls them sideways in the
+Chrome tab, and in terminals that report these gestures to the application.
+VS Code's terminal does not: use `→`/`←` there. In the Chrome tab, the logs
+follow your fingers both ways, and a quick flick goes as far as the gesture.
 
 `dsup` handles the mouse itself rather than leaving it to the terminal: on the
 alternate screen, many terminals — VS Code's among them — turn the wheel and
