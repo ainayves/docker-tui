@@ -5,12 +5,12 @@
 <h1 align="center">dsup</h1>
 
 <p align="center">
-  <strong>Your Docker containers on one screen.</strong>
+  <strong>A quick look at the containers on your VPS, with nothing to install on it.</strong>
 </p>
 
 <p align="center">
-  State, CPU, memory, ports, live logs and actions, in your terminal or in a Chrome tab.<br>
-  On your machine or on any server you can SSH into, with nothing installed on that server.
+  One command on your machine, over SSH, and that's it: <code>dsup admin@my-vps</code><br>
+  State, CPU, memory, ports, live logs and actions, in your terminal or in a Chrome tab.
 </p>
 
 <p align="center">
