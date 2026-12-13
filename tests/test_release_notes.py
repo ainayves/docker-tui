@@ -2,26 +2,14 @@
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
-from types import ModuleType
+
+from conftest import script
 
 from dsup import __version__
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def _module() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "release_notes", ROOT / "scripts" / "release_notes.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-release_notes = _module()
+release_notes = script("release_notes")
 
 EXEMPLE = """\
 # Journal

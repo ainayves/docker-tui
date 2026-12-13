@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -393,6 +394,28 @@ def test_l_onglet_importe_les_fichiers_installes() -> None:
     ):
         assert chemin in produits, chemin
         assert chemin in _extension("term.js") + _extension("term.html"), chemin
+
+
+def test_versions_de_l_onglet_relevees_pour_cette_alpine() -> None:
+    """requirements-guest.txt fige ce que l'onglet installe par apk, et la CI
+    rejoue la suite avec. Changer d'Alpine sans refaire le relevé, ou ajouter
+    un paquet à l'invité sans le figer, la ferait tester un onglet qui
+    n'existe pas."""
+    racine = Path(__file__).resolve().parent.parent
+    texte = (racine / "requirements-guest.txt").read_text(encoding="utf-8")
+    entete = re.search(r"^# alpine: (\S+)\s+python: (\S+)$", texte, re.MULTILINE)
+    assert entete is not None
+    alpine, python = entete.groups()
+    assert alpine == web.ALPINE_VERSION
+    figes = set(re.findall(r"^([A-Za-z0-9_.-]+)==", texte, re.MULTILINE))
+    bloc = re.search(r"const GUEST_PACKAGES = \[(.*?)\];", _extension("term.js"), re.DOTALL)
+    assert bloc is not None
+    pypi = {"py3-docker-py": "docker"}  # nom Alpine → nom PyPI, quand ils diffèrent
+    for paquet in re.findall(r'"(py3-[^"]+)"', bloc.group(1)):
+        assert pypi.get(paquet, paquet.removeprefix("py3-")) in figes, paquet
+    ci = (racine / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert f'python: "{python}"' in ci
+    assert "-c requirements-guest.txt" in ci
 
 
 # ------------------------------------------- glisser latéral dans l'onglet

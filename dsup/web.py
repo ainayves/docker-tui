@@ -104,6 +104,18 @@ _UNKERNEL_FILES = (
     ("package/THIRD-PARTY.md", "vendor/unkernel/THIRD-PARTY.md"),
 )
 
+# Ce qu'unkernel référence mais que dsup laisse dehors exprès : les renderers
+# GL et Vulkan, chargés seulement par un invité graphique. La vérification de
+# l'extension installée (scripts/check_extension.py) ne les réclame pas ; tout
+# autre fichier référencé et absent la fait échouer.
+UNKERNEL_LEFT_OUT = frozenset(
+    {
+        "vendor/unkernel/kwvk-naga.wasm",
+        "vendor/unkernel/virgl.mjs",
+        "vendor/unkernel/virgl.wasm",
+    }
+)
+
 ARTIFACTS: tuple[Artifact, ...] = (
     Artifact(
         name=f"unkernel-{UNKERNEL_VERSION}.tgz",

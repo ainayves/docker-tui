@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.util
 from dataclasses import replace
+from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from dsup.docker import (
@@ -124,3 +127,13 @@ class FakeGateway:
         self.containers[self.containers.index(found)] = replace(
             found, state=state, exit_code=exit_code
         )
+
+
+def script(name: str) -> ModuleType:
+    """Un script du dossier scripts/, chargé comme module (ce n'est pas un paquet)."""
+    path = Path(__file__).resolve().parent.parent / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module

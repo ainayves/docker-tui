@@ -5,6 +5,18 @@ versionnage [SemVer](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Modifié
+
+- Python 3.14 déclaré et testé : c'est celui de l'onglet Chrome (Alpine
+  3.24). La CI rejoue aussi toute la suite avec les versions de paquets de
+  l'onglet (`requirements-guest.txt`), et non les dernières de PyPI.
+- La CI vérifie la roue telle qu'un utilisateur l'installe : environnement
+  vierge, vrais téléchargements de `dsup --install-web`, chaque fichier
+  référencé par l'extension présent, pont natif qui répond quand on le lance
+  comme Chrome (`scripts/check_extension.py`), sous Linux et macOS. La
+  publication sur PyPI attend ces vérifications, faites sur la roue même qui
+  part.
+
 ### Corrigé
 
 - Releases GitHub : les notes reprises du CHANGELOG ne sont plus coupées en

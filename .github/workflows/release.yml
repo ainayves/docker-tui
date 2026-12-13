@@ -60,18 +60,26 @@ jobs:
         run: python scripts/release_notes.py "${{ steps.lire.outputs.version }}" > /dev/null
 
   controler:
-    name: Vérifications
+    name: Vérifications · Python ${{ matrix.python }}
     needs: verifier
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - python: "3.13"
+            contraintes: ""
+          # Les versions de l'onglet Chrome (voir requirements-guest.txt).
+          - python: "3.14"
+            contraintes: "-c requirements-guest.txt"
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
 
       - name: Installer
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev]" ${{ matrix.contraintes }}
 
       - name: Typage et tests
         # On ne publie jamais ce qui n'a pas passé les mêmes barrières que la
@@ -102,9 +110,41 @@ jobs:
           name: distributions
           path: dist/
 
+  essayer:
+    name: Paquet installé · ${{ matrix.os }}
+    # La roue même qui va partir sur PyPI, installée comme chez l'utilisateur :
+    # extension complète, pont qui répond (scripts/check_extension.py).
+    needs: construire
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: ${{ runner.temp }}/dist
+
+      - name: Installer la roue et le mode navigateur
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m venv paquet
+          paquet/bin/pip install dist/*.whl
+          paquet/bin/dsup --install-web
+
+      - name: Vérifier l'extension et le pont
+        working-directory: ${{ runner.temp }}
+        run: paquet/bin/python "$GITHUB_WORKSPACE/scripts/check_extension.py"
+
   publier:
     name: Envoi vers ${{ (github.event_name == 'workflow_dispatch' && inputs.cible) || 'pypi' }}
-    needs: construire
+    needs: [construire, essayer]
     runs-on: ubuntu-latest
     # L'environnement cantonne le jeton à ce seul travail et permet d'exiger
     # une approbation manuelle avant tout envoi — un envoi étant irréversible.

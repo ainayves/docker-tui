@@ -13,13 +13,14 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.os }} · Python ${{ matrix.python }}
+    name: ${{ matrix.os }} · Python ${{ matrix.python }}${{ matrix.versions == 'onglet' && ' · paquets de l''onglet Chrome' || '' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python: ["3.10", "3.11", "3.12", "3.13"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        versions: [dernières]
         include:
           # macOS n'est pas décoratif : c'est la plateforme de développement,
           # et surtout celle dont la limite de longueur des sockets Unix est la
@@ -27,6 +28,13 @@ jobs:
           # s'y verrait avant d'atteindre les utilisateurs.
           - os: macos-latest
             python: "3.13"
+            versions: dernières
+          # L'onglet Chrome ne prend pas ses paquets sur PyPI : dsup y tourne
+          # dans Alpine, avec son Python et ses paquets (apk). Les mêmes
+          # versions ici, figées dans requirements-guest.txt.
+          - os: ubuntu-latest
+            python: "3.14"
+            versions: onglet
 
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +46,7 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - name: Installer le paquet et ses outils
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev]" ${{ matrix.versions == 'onglet' && '-c requirements-guest.txt' || '' }}
 
       - name: Typage strict
         run: mypy
@@ -97,3 +105,39 @@ jobs:
             echo "::error::tests/ ne doit pas être empaqueté"
             exit 1
           fi
+
+  installe:
+    name: Paquet installé · ${{ matrix.os }}
+    # Les tests tournent sur le dépôt ; l'utilisateur, lui, reçoit la roue.
+    # Celle-ci est installée dans un environnement vierge, avec les vrais
+    # téléchargements de --install-web, puis l'extension est vérifiée et le
+    # pont lancé comme Chrome le lance (scripts/check_extension.py). Un
+    # fichier oublié dans la roue ne se verrait nulle part ailleurs.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Construire la roue
+        run: |
+          pip install build
+          python -m build --wheel --outdir "$RUNNER_TEMP/dist"
+
+      - name: Installer la roue et le mode navigateur
+        # Hors du dépôt : aucun import ne doit retomber sur les sources.
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m venv paquet
+          paquet/bin/pip install dist/*.whl
+          paquet/bin/dsup --install-web
+
+      - name: Vérifier l'extension et le pont
+        working-directory: ${{ runner.temp }}
+        run: paquet/bin/python "$GITHUB_WORKSPACE/scripts/check_extension.py"

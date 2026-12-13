@@ -1,0 +1,24 @@
+# Versions de l'onglet Chrome. dsup y tourne dans Alpine (aarch64), avec les
+# paquets que dsup/extension/term.js installe par apk (GUEST_PACKAGES), et non
+# ceux de PyPI. La CI rejoue toute la suite avec ces versions-là, sous le même
+# Python :
+#
+#   pip install -e ".[dev]" -c requirements-guest.txt
+#
+# Relevées dans l'index d'Alpine (APKINDEX de main et community). La ligne
+# suivante est comparée par les tests à ALPINE_VERSION (dsup/web.py) et au
+# Python de la CI : changer d'Alpine oblige à refaire ce relevé.
+# alpine: 3.24  python: 3.14
+
+textual==8.2.7
+rich==15.0.0
+docker==7.1.0
+paramiko==4.0.0
+
+# Dépendances de textual, telles qu'Alpine les fournit.
+markdown-it-py==3.0.0
+mdit-py-plugins==0.4.2
+linkify-it-py==2.1.0
+platformdirs==4.9.6
+pygments==2.20.0
+typing-extensions==4.15.0
