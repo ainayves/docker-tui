@@ -5,6 +5,8 @@ versionnage [SemVer](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+## [0.3.1] — 2026-12-13
+
 ### Modifié
 
 - Python 3.14 déclaré et testé : c'est celui de l'onglet Chrome (Alpine
@@ -212,7 +214,8 @@ Première version publiée.
 - Les reconnexions automatiques passent en `BatchMode`, donc aucune invite SSH
   ne peut surgir pendant que l'interface occupe le terminal.
 
-[Non publié]: https://github.com/ainayves/docker-tui/compare/v0.3.0...HEAD
+[Non publié]: https://github.com/ainayves/docker-tui/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/ainayves/docker-tui/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/ainayves/docker-tui/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/ainayves/docker-tui/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ainayves/docker-tui/compare/v0.1.1...v0.2.0
