@@ -16,6 +16,9 @@ versionnage [SemVer](https://semver.org/lang/fr/).
   comme Chrome (`scripts/check_extension.py`), sous Linux et macOS. La
   publication sur PyPI attend ces vérifications, faites sur la roue même qui
   part.
+- README et fiche PyPI : nouvelle accroche, qui dit pourquoi dsup existe —
+  jeter un œil aux conteneurs de son VPS d'une commande locale par SSH, sans
+  rien installer sur le serveur.
 
 ### Corrigé
 
