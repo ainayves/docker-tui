@@ -5,6 +5,13 @@ versionnage [SemVer](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Corrigé
+
+- Releases GitHub : les notes reprises du CHANGELOG ne sont plus coupées en
+  colonne étroite (GitHub y garde chaque retour à la ligne). Une version sans
+  section dans le CHANGELOG arrête désormais la publication avant l'envoi sur
+  PyPI, et non après.
+
 ## [0.3.0] — 2026-12-12
 
 ### Ajouté

@@ -54,6 +54,11 @@ jobs:
           fi
           echo "tag v$tag et __version__ concordent"
 
+      - name: Le CHANGELOG doit avoir une section pour cette version
+        # Elle devient la release GitHub, créée après l'envoi sur PyPI : une
+        # section oubliée doit arrêter la publication ici, pas après.
+        run: python scripts/release_notes.py "${{ steps.lire.outputs.version }}" > /dev/null
+
   controler:
     name: Vérifications
     needs: verifier
@@ -137,19 +142,11 @@ jobs:
 
       - name: Extraire les notes du CHANGELOG
         id: notes
+        # GitHub garde chaque retour à la ligne d'une release : le script
+        # recolle les lignes que le CHANGELOG coupe à 80 colonnes.
         run: |
           version="${{ needs.verifier.outputs.version }}"
-          awk -v v="$version" '
-            $0 ~ "^## \\[" v "\\]" { dedans = 1; next }
-            dedans && (/^## \[/ || /^\[[^]]+\]:/) { exit }
-            dedans { lignes[n++] = $0 }
-            END {
-              debut = 0; while (debut < n && lignes[debut] ~ /^[[:space:]]*$/) debut++
-              fin = n - 1; while (fin >= debut && lignes[fin] ~ /^[[:space:]]*$/) fin--
-              for (i = debut; i <= fin; i++) print lignes[i]
-            }
-          ' CHANGELOG.md > notes.md
-          if [ ! -s notes.md ]; then
+          if ! python3 scripts/release_notes.py "$version" > notes.md; then
             echo "::error::aucune section [$version] dans CHANGELOG.md"
             exit 1
           fi
